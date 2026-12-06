@@ -16,7 +16,10 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
@@ -70,7 +73,8 @@ class MainActivity : AppCompatActivity() {
         }
         // APK update downloads: hand them to the browser so the file actually downloads
         webView.setDownloadListener { url, _, _, _, _ ->
-            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e: Exception) { /* no browser */ }
+            if (url.contains("tts-studio.apk")) downloadAndInstall(url)
+            else try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e: Exception) { /* no browser */ }
         }
         // Native bridge for in-app voice recording (clone samples)
         webView.addJavascriptInterface(RecorderBridge(this, webView), "AndroidRecorder")
@@ -84,6 +88,37 @@ class MainActivity : AppCompatActivity() {
                 if (webView.canGoBack()) webView.goBack() else finish()
             }
         })
+    }
+
+    // In-app update: download the release APK inside the app, then hand it
+    // straight to the system installer — no browser detour.
+    private fun downloadAndInstall(url: String) {
+        android.widget.Toast.makeText(this, "⬇ Update download ဆွဲနေတယ်…", android.widget.Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.instanceFollowRedirects = true
+                conn.connectTimeout = 20000; conn.readTimeout = 60000
+                val outFile = File(cacheDir, "tts-studio.apk")
+                conn.inputStream.use { input -> outFile.outputStream().use { input.copyTo(it) } }
+                runOnUiThread {
+                    try {
+                        val uri = FileProvider.getUriForFile(this, "com.tun.ttsstudio.fileprovider", outFile)
+                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(intent)
+                    } catch (e: Exception) {
+                        android.widget.Toast.makeText(this, "❌ Installer ဖွင့်မရဘူး: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    android.widget.Toast.makeText(this, "❌ Download မအောင်မြင်ဘူး: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
