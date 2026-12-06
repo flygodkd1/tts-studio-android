@@ -1,0 +1,33 @@
+name: Build APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: 'temurin', java-version: '17' }
+      - name: Install Gradle 8.7
+        run: |
+          curl -sL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          unzip -q /tmp/gradle.zip -d /opt
+          echo "/opt/gradle-8.7/bin" >> $GITHUB_PATH
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
+      - name: Read version
+        run: echo "VERSION=$(grep -oE 'versionName = \"[0-9.]+\"' app/build.gradle.kts | grep -oE '[0-9.]+')" >> $GITHUB_ENV
+      - name: Prepare APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk tts-studio.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TTS-Studio-APK
+          path: tts-studio.apk
+      - name: Publish Release (for in-app updates)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: TTS Studio v${{ env.VERSION }}
+          files: tts-studio.apk
+          make_latest: true
