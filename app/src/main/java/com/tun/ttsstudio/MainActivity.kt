@@ -3,6 +3,7 @@ package com.tun.ttsstudio
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
@@ -10,6 +11,8 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.*
 import androidx.activity.OnBackPressedCallback
@@ -78,6 +81,7 @@ class MainActivity : AppCompatActivity() {
         }
         // Native bridge for in-app voice recording (clone samples)
         webView.addJavascriptInterface(RecorderBridge(this, webView), "AndroidRecorder")
+        webView.addJavascriptInterface(SaveBridge(this), "AndroidSave")
         // Load local web app from assets — offline, no hosting needed
         // To use hosted version instead, replace with your Space / domain URL:
         // webView.loadUrl("https://your-tts-studio-url/")
@@ -140,6 +144,36 @@ class MainActivity : AppCompatActivity() {
 }
 
 /** Records a voice-clone sample (.m4a, AAC 128 kbps) for the web UI via @JavascriptInterface. */
+// Saves generated files (WAV / MP3 / SRT) into the phone's Downloads folder.
+class SaveBridge(private val activity: Activity) {
+    @JavascriptInterface
+    fun saveBase64(name: String, mime: String, b64: String) {
+        try {
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            if (Build.VERSION.SDK_INT >= 29) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = activity.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw Exception("Downloads မှာ ဖိုင် မဆောက်နိုင်ဘူး")
+                activity.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    ?: throw Exception("ဖိုင် မရေးနိုင်ဘူး")
+            } else {
+                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                File(dir, name).writeBytes(bytes)
+            }
+            toast("✅ Downloads ထဲ သိမ်းပြီ: $name")
+        } catch (e: Exception) {
+            toast("❌ Save မရဘူး: ${e.message}")
+        }
+    }
+    private fun toast(t: String) {
+        activity.runOnUiThread { android.widget.Toast.makeText(activity, t, android.widget.Toast.LENGTH_LONG).show() }
+    }
+}
+
 class RecorderBridge(private val activity: Activity, private val webView: WebView) {
     private var recorder: MediaRecorder? = null
     private var player: MediaPlayer? = null
