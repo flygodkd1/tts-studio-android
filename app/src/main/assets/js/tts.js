@@ -55,6 +55,92 @@ function saveHistSRT(at){
 }
 window.saveHistAudio = saveHistAudio; window.saveHistSRT = saveHistSRT;
 
+// --- Voice Library: named voices, stored on this phone ---
+function getMyVoices(){ try{ return JSON.parse(localStorage.getItem('tts_my_voices') || '[]'); }catch(e){ return []; } }
+function setMyVoices(v){ localStorage.setItem('tts_my_voices', JSON.stringify(v)); renderVoiceLib(); }
+function addMyVoice(id, name){
+  if(!id) return;
+  const v = getMyVoices().filter(x => x.id !== id);
+  v.unshift({ id, name: name || 'My Voice', at: Date.now() });
+  setMyVoices(v);
+}
+function useVoice(id){
+  localStorage.setItem('tts_custom_voice', id);
+  const cv = document.getElementById('custom-voice'); if(cv) cv.value = id;
+  const sel = document.getElementById('myVoiceSel'); if(sel) sel.value = id;
+  const nm = (getMyVoices().find(x => x.id === id) || {}).name || '';
+  alert(`✅ "${nm}" အသံကို ရွေးထားပြီ — Generate မှာ ဒီ အသံနဲ့ ထုတ်မယ်`);
+}
+function delVoice(id){
+  setMyVoices(getMyVoices().filter(x => x.id !== id));
+  if(localStorage.getItem('tts_custom_voice') === id){
+    localStorage.removeItem('tts_custom_voice');
+    const cv = document.getElementById('custom-voice'); if(cv) cv.value = '';
+    const sel = document.getElementById('myVoiceSel'); if(sel) sel.value = '';
+  }
+}
+window.useVoice = useVoice; window.delVoice = delVoice;
+function esc(s){ return String(s || '').replace(/</g,'&lt;').replace(/"/g,'&quot;'); }
+function renderVoiceLib(){
+  const box = document.getElementById('voiceLib');
+  const sel = document.getElementById('myVoiceSel');
+  const v = getMyVoices();
+  const cur = localStorage.getItem('tts_custom_voice') || '';
+  if(sel){
+    sel.innerHTML = '<option value="">— မရွေးထားဘူး (အပေါ်က Voice သုံးမယ်) —</option>' +
+      v.map(x => `<option value="${esc(x.id)}" ${x.id === cur ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  }
+  if(!box) return;
+  if(!v.length){ box.innerHTML = '<p style="color:#a3a3a3;font-size:13px">သိမ်းထားတဲ့ အသံ မရှိသေးဘူး — Train လုပ်ရင် ဒီမှာ auto ပေါ်မယ်၊ ဒါမှမဟုတ် ElevenLabs က ဆွဲယူပါ။</p>'; return; }
+  box.innerHTML = v.map(x => `
+    <div style="border:1px solid #333;border-radius:10px;padding:10px;margin-bottom:8px">
+      <div style="font-size:15px">🎙 ${esc(x.name)} ${x.id === cur ? '<span style="color:#4ade80;font-size:12px">• အခု သုံးနေတာ</span>' : ''}</div>
+      <div style="font-size:11px;color:#a3a3a3;word-break:break-all">${esc(x.id)}</div>
+      <div style="margin-top:8px">
+        <button class="btn btn-gray" type="button" style="width:auto;padding:8px 14px" onclick="useVoice('${esc(x.id)}')">ဒီ အသံ သုံး</button>
+        <button class="btn btn-gray" type="button" style="width:auto;padding:8px 14px" onclick="delVoice('${esc(x.id)}')">ဖျက်</button>
+      </div>
+    </div>`).join('');
+}
+async function syncVoices(){
+  const st = document.getElementById('sync-status');
+  const key = window.Keys.eleven();
+  const setS = (t,c)=>{ if(st){ st.textContent = t; st.style.color = c || '#a3a3a3'; } };
+  if(!key){ setS('❌ API page မှာ ElevenLabs Key အရင် ထည့်ပါ','#f87171'); return; }
+  setS('⏳ ElevenLabs က အသံတွေ ဆွဲယူနေတယ်…');
+  try{
+    const r = await fetch('https://api.elevenlabs.io/v1/voices', { headers:{ 'xi-api-key': key } });
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error('ElevenLabs ' + r.status);
+    const mine = (j.voices || []).filter(x => x.category === 'cloned' || x.category === 'generated');
+    if(!mine.length){ setS('Account ထဲမှာ Clone အသံ မတွေ့ဘူး — အရင် Train လုပ်ပါ'); return; }
+    const existing = getMyVoices();
+    const ids = new Set(existing.map(x => x.id));
+    let added = 0;
+    for(const vo of mine){ if(!ids.has(vo.voice_id)){ existing.push({ id: vo.voice_id, name: vo.name || 'My Voice', at: Date.now() }); added++; } }
+    setMyVoices(existing);
+    setS(`✅ အသံ ${mine.length} ခု တွေ့တယ် (အသစ် ${added} ခု ထည့်ပြီး)`, '#4ade80');
+  }catch(e){ setS('❌ ' + e.message, '#f87171'); }
+}
+document.addEventListener('DOMContentLoaded', ()=>{
+  renderVoiceLib();
+  const sb = document.getElementById('syncVoicesBtn'); if(sb) sb.addEventListener('click', syncVoices);
+  const ab = document.getElementById('mvAddBtn');
+  if(ab) ab.addEventListener('click', ()=>{
+    const nm = document.getElementById('mv-name').value.trim();
+    const id = document.getElementById('mv-id').value.trim();
+    if(!id){ alert('Voice ID အရင် ထည့်ပါ'); return; }
+    addMyVoice(id, nm || 'My Voice'); useVoice(id);
+    document.getElementById('mv-name').value = ''; document.getElementById('mv-id').value = '';
+  });
+  const sel = document.getElementById('myVoiceSel');
+  if(sel) sel.addEventListener('change', ()=>{
+    if(sel.value){ localStorage.setItem('tts_custom_voice', sel.value); const cv = document.getElementById('custom-voice'); if(cv) cv.value = sel.value; }
+    else { localStorage.removeItem('tts_custom_voice'); const cv = document.getElementById('custom-voice'); if(cv) cv.value = ''; }
+    renderVoiceLib();
+  });
+});
+
 // --- WAV + SRT mode helpers ---
 let lastResult = null;
 function fmtTs(sec){
@@ -220,6 +306,7 @@ async function trainClone(){
     // Auto-fill the custom Voice ID so Generate uses the clone right away
     localStorage.setItem('tts_custom_voice', j.voice_id);
     const cv = document.getElementById('custom-voice'); if(cv) cv.value = j.voice_id;
+    addMyVoice(j.voice_id, name);
     setStatus(`✅ Train ပြီးပြီ! Voice ID: ${j.voice_id} — အပေါ်က Voice ID နေရာမှာ auto ထည့်ပြီးပြီ၊ Generate မှာ တန်း သုံးလို့ရပြီ`,'#4ade80');
   }catch(e){
     setStatus('❌ ' + e.message, '#f87171');
