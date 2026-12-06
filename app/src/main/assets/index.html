@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+<title>TTS Studio</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/panda.css"/>
+</head>
+<body>
+<main style="max-width:480px;margin:0 auto;padding:20px 16px 110px">
+  <!-- Get Started -->
+  <section class="page active" id="page-home">
+    <div class="card" id="update-banner" style="display:none;border-color:#4ade80;margin-bottom:14px">
+      <div id="update-text" style="font-weight:700;margin-bottom:10px">🔄 Update အသစ် ရှိတယ်</div>
+      <button class="btn" id="updateBtn">⬇ Download & Update</button>
+      <p style="font-size:12px;color:#a3a3a3;margin:8px 0 0">Download ပြီးရင် ဖိုင်ကို နှိပ် install လုပ်ပါ — Key တွေ ပြန်ထည့်စရာ မလိုဘူး</p>
+    </div>
+    <h1>Welcome to TTS Studio</h1><p style="color:#a3a3a3">AI Studio mobile design — Black & Gray</p>
+    <div class="card"><label>Worker URL</label><input class="input" id="gs-worker" placeholder="https://tts-worker.workers.dev"/></div><br/>
+    <div class="card"><label>ElevenLabs API Key</label><input class="input" id="gs-eleven" placeholder="sk_..."/></div><br/>
+    <button class="btn" onclick="go('tts')"><i class="fa-solid fa-wand-magic-sparkles"></i> Start To Generate</button>
+  </section>
+
+  <!-- TTS -->
+  <section class="page" id="page-tts">
+    <h2>TTS Generator</h2>
+    <div class="card">
+      <label>Voice</label>
+      <select class="input" id="voice"><option value="21m00Tcm4TlvDq8ikWAM">Rachel — Calm</option><option value="EXAVITQu4vr4xnSDxMaL">Bella — Bright</option><option value="ErXwobaYiN019PkySvjV">Antoni — Deep</option></select><br/><br/>
+      <label>ကိုယ်ပိုင် Voice ID (Clone လုပ်ထားရင် ဒီမှာ ထည့် — ထည့်ထားရင် အပေါ်က Voice အစား ဒါကို သုံးမယ်)</label>
+      <input class="input" id="custom-voice" placeholder="Voice ID ကို ဒီမှာ paste လုပ်"/><br/><br/>
+    </div>
+    <br/>
+    <div class="card">
+      <h3 style="margin-top:0">🎙 Voice Clone — အသံ Train</h3>
+      <p style="color:#a3a3a3;font-size:13px">ကိုယ့်အသံ ဖိုင် တင်ပြီး ကိုယ်ပိုင် အသံ train လို့ရတယ်။ အသံသန့်လေ၊ ကြာလေ (၁ မိနစ် အထက်) တူလေ မှန်လေ။ ElevenLabs <b>Starter plan နှင့်အထက်</b> လိုတယ်။</p>
+      <label>Clone နာမည်</label>
+      <input class="input" id="clone-name" placeholder="e.g. Fly Voice"/><br/><br/>
+      <label>အသံဖိုင် (၁ ခု သို့မဟုတ် အများ — mp3 / wav / m4a)</label><br/>
+      <input type="file" id="clone-files" accept="audio/*" multiple/>
+      <br/><br/>
+      <div style="border-top:1px solid #333;padding-top:12px">
+        <label>ဒါမှမဟုတ် — app ထဲမှာ တိုက်ရိုက် Record လုပ်</label><br/><br/>
+        <label>📜 Record လုပ်ရင်း ဖတ်ရမယ့် စာသား</label>
+        <div id="read-script" style="font-size:17px;line-height:1.9;background:#111;border:1px solid #333;border-radius:12px;padding:14px;margin:8px 0"></div>
+        <button class="btn btn-gray" id="scriptBtn" type="button">🔀 စာသား အသစ် ပြောင်း (၃ ပုဒ် ရှိတယ်)</button>
+        <p style="font-size:12px;color:#a3a3a3">ပုံမှန် ပြောနေကျ လေသံနဲ့ပဲ ဖတ်ပါ — သရုပ်ဆောင် စရာ မလိုဘူး။ ၃ ပုဒ် လုံး record လုပ်ပြီး ဖိုင်တွေ အနေနဲ့ ပေါင်းတင်ပြီး train ရင် အသံ ပိုတူတယ်၊ ဒါမှမဟုတ် တစ်ပုဒ်ချင်း record → train လည်း ရတယ်။</p>
+        <button class="btn btn-gray" id="recBtn" type="button">🔴 Record စတင်</button>
+        <p id="rec-status" style="font-size:13px;color:#a3a3a3"></p>
+        <button class="btn btn-gray" id="recPlayBtn" type="button" style="display:none">▶ Record ပြန် နားထောင်</button>
+      </div>
+      <br/><button class="btn" id="cloneBtn">🎙 Train Clone</button>
+      <p id="clone-status" style="font-size:13px;color:#a3a3a3"></p>
+    </div>
+    <br/>
+    <div class="card">
+      <label>Text (.txt / .srt)</label>
+      <textarea class="input" rows="7" id="text" placeholder="Type or upload file..."></textarea><br/><br/>
+      <input type="file" accept=".txt,.srt" onchange="TTS.loadFile(this.files[0], document.getElementById('text'))"/>
+      <br/><br/><label>Speed <span id="spv">1.00x</span></label>
+      <input type="range" id="speed" min="0.5" max="2" step="0.05" value="1" style="width:100%" oninput="document.getElementById('spv').textContent=Number(this.value).toFixed(2)+'x'"/>
+      <br/><br/><button class="btn" id="genBtn"><i class="fa-solid fa-play"></i> Generate</button>
+      <p id="status" style="color:#a3a3a3;font-size:13px"></p>
+      <audio id="player" controls style="width:100%;display:none"></audio>
+    </div>
+    <h3>History</h3><div id="history"></div>
+  </section>
+
+  <!-- API -->
+  <section class="page" id="page-api">
+    <h2>API & Worker</h2>
+    <div class="card"><label>ElevenLabs API</label><input class="input" id="api-eleven" placeholder="sk_..."/><br/><br/><button class="btn btn-gray" id="test-eleven">Connect & Test</button><p id="st-eleven" style="font-size:13px;margin:8px 0 0"></p></div><br/>
+    <div class="card"><label>Gemini API</label><input class="input" id="api-gemini" placeholder="AIza..."/><br/><br/><button class="btn btn-gray" id="test-gemini">Connect & Test</button><p id="st-gemini" style="font-size:13px;margin:8px 0 0"></p></div><br/>
+    <div class="card"><label>Worker URL (optional — မရှိလည်း TTS ရတယ်)</label><input class="input" id="api-worker" placeholder="https://...workers.dev"/><br/><br/><button class="btn btn-gray" id="test-worker">Connect & Test</button><p id="st-worker" style="font-size:13px;margin:8px 0 0"></p></div>
+  </section>
+
+  <!-- Settings -->
+  <section class="page" id="page-settings"><h2>Settings</h2><div class="card">Default speed, voice, storage, clear history controls here.</div></section>
+
+  <!-- About -->
+  <section class="page" id="page-about"><h2>About</h2><div class="card">TTS Studio v1.5.0<br/>ElevenLabs TTS • Voice Clone (file upload + in-app record) • History<br/><br/><button class="btn btn-gray" onclick="checkUpdate(true)">🔄 Update စစ်မယ်</button><p id="update-status" style="font-size:13px;color:#a3a3a3;margin:8px 0 0"></p></div></section>
+</main>
+
+<nav class="nav">
+  <button data-nav="home" class="active"><i class="fa-solid fa-house"></i>Start</button>
+  <button data-nav="tts"><i class="fa-solid fa-microphone"></i>TTS</button>
+  <button data-nav="api"><i class="fa-solid fa-plug"></i>API</button>
+  <button data-nav="settings"><i class="fa-solid fa-gear"></i>Settings</button>
+  <button data-nav="about"><i class="fa-solid fa-circle-info"></i>About</button>
+</nav>
+<script src="js/app.js"></script><script src="js/tts.js"></script><script src="js/api.js"></script>
+</body></html>
