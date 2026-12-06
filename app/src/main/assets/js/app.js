@@ -44,7 +44,7 @@ window.Keys = {
 document.addEventListener('DOMContentLoaded', bindKeys);
 
 // --- In-app update check via GitHub Releases (repo: flygodkd1/tts-studio-android) ---
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const UPDATE_REPO = 'flygodkd1/tts-studio-android';
 function verNewer(a, b){ // is a > b ? (x.y.z)
   const pa = a.split('.').map(Number), pb = b.split('.').map(Number);
@@ -54,7 +54,7 @@ function verNewer(a, b){ // is a > b ? (x.y.z)
 async function checkUpdate(manual){
   const st = document.getElementById('update-status');
   try{
-    const r = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, { headers:{ 'Accept':'application/vnd.github+json' } });
+    const r = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest?ts=${Date.now()}`, { cache:'no-store', headers:{ 'Accept':'application/vnd.github+json' } });
     if(!r.ok) throw new Error('GitHub ' + r.status);
     const j = await r.json();
     const latest = (j.tag_name || '').replace(/^v/, '');
