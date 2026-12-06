@@ -29,8 +29,23 @@
     <div class="card">
       <label>Voice</label>
       <select class="input" id="voice"><option value="21m00Tcm4TlvDq8ikWAM">Rachel — Calm</option><option value="EXAVITQu4vr4xnSDxMaL">Bella — Bright</option><option value="ErXwobaYiN019PkySvjV">Antoni — Deep</option></select><br/><br/>
+      <label>🎙 ကျွန်တော့် အသံတွေ (Clone ထားတာတွေ — ရွေးရင် အဲ့ဒီ အသံနဲ့ ထုတ်မယ်)</label>
+      <select class="input" id="myVoiceSel"><option value="">— မရွေးထားဘူး (အပေါ်က Voice သုံးမယ်) —</option></select><br/><br/>
       <label>ကိုယ်ပိုင် Voice ID (Clone လုပ်ထားရင် ဒီမှာ ထည့် — ထည့်ထားရင် အပေါ်က Voice အစား ဒါကို သုံးမယ်)</label>
       <input class="input" id="custom-voice" placeholder="Voice ID ကို ဒီမှာ paste လုပ်"/><br/><br/>
+    </div>
+    <br/>
+    <div class="card">
+      <h3 style="margin-top:0">📚 Voice Library — ဘယ်အသံက ဘယ်သူ့ဟာ</h3>
+      <div id="voiceLib"><p style="color:#a3a3a3;font-size:13px">Loading…</p></div>
+      <button class="btn btn-gray" id="syncVoicesBtn" type="button">↻ ElevenLabs account က အသံတွေ ဆွဲယူ</button>
+      <p id="sync-status" style="font-size:13px;color:#a3a3a3"></p>
+      <label>ကိုယ်တိုင် ထည့် — နာမည်</label>
+      <input class="input" id="mv-name" placeholder="e.g. Fly / ကိုယ့်အသံ / မိတ်ဆွေ အသံ"/><br/><br/>
+      <label>Voice ID</label>
+      <input class="input" id="mv-id" placeholder="Voice ID paste လုပ်"/><br/><br/>
+      <button class="btn btn-gray" id="mvAddBtn" type="button">➕ Library ထဲ ထည့်</button>
+      <p style="font-size:12px;color:#a3a3a3">Library က ဖုန်းထဲမှာ သိမ်းတာ — ဒီမှာ ဖျက်ရင် app ထဲကပဲ ပျက်မယ်၊ ElevenLabs account ထဲက အသံ မပျက်ဘူး။</p>
     </div>
     <br/>
     <div class="card">
@@ -89,7 +104,7 @@
   <section class="page" id="page-settings"><h2>Settings</h2><div class="card">Default speed, voice, storage, clear history controls here.</div></section>
 
   <!-- About -->
-  <section class="page" id="page-about"><h2>About</h2><div class="card">TTS Studio v1.10.0<br/>ElevenLabs TTS • Voice Clone (file upload + in-app record) • History<br/><br/><button class="btn btn-gray" onclick="checkUpdate(true)">🔄 Update စစ်မယ်</button><p id="update-status" style="font-size:13px;color:#a3a3a3;margin:8px 0 0"></p></div></section>
+  <section class="page" id="page-about"><h2>About</h2><div class="card">TTS Studio v1.11.0<br/>ElevenLabs TTS • Voice Clone (file upload + in-app record) • History<br/><br/><button class="btn btn-gray" onclick="checkUpdate(true)">🔄 Update စစ်မယ်</button><p id="update-status" style="font-size:13px;color:#a3a3a3;margin:8px 0 0"></p></div></section>
 </main>
 
 <nav class="nav">
