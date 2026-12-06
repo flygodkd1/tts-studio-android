@@ -31,10 +31,76 @@ function renderHistory(){
       <div style="font-size:13px;color:#a3a3a3">${new Date(it.at).toLocaleString()} • ${it.voiceName||''}</div>
       <div style="margin:6px 0;font-size:14px">${(it.text||'').slice(0,120).replace(/</g,'&lt;')}</div>
       ${it.audio ? `<audio controls src="${it.audio}" style="width:100%"></audio>
-      <a href="${it.audio}" download="tts-${it.at}.mp3" style="color:#fff;font-size:13px">⬇ Download MP3</a>` : '<div style="font-size:12px;color:#a3a3a3">(audio too large to keep in history)</div>'}
+      <button class="btn btn-gray" type="button" onclick="saveHistAudio(${it.at})">⬇ MP3 သိမ်း (Downloads)</button>` : '<div style="font-size:12px;color:#a3a3a3">(audio too large to keep in history)</div>'}
+      ${it.srt ? `<button class="btn btn-gray" type="button" style="margin-top:8px" onclick="saveHistSRT(${it.at})">⬇ SRT သိမ်း (Downloads)</button>` : ''}
     </div>`).join('');
 }
 window.TTS = { parseSRT, loadFile, saveHistory, renderHistory };
+
+// --- Save files into the phone's Downloads via the native bridge ---
+function utf8B64(s){ return btoa(unescape(encodeURIComponent(s))); }
+function saveViaBridge(name, mime, b64){
+  if(window.AndroidSave){ window.AndroidSave.saveBase64(name, mime, b64); return true; }
+  const a = document.createElement('a');
+  a.href = 'data:' + mime + ';base64,' + b64; a.download = name; a.click();
+  return false;
+}
+function saveHistAudio(at){
+  const it = getHistory().find(x => x.at === at);
+  if(it && it.audio) saveViaBridge('tts-' + at + '.mp3', 'audio/mpeg', it.audio.split(',')[1]);
+}
+function saveHistSRT(at){
+  const it = getHistory().find(x => x.at === at);
+  if(it && it.srt) saveViaBridge('tts-' + at + '.srt', 'text/plain', utf8B64(it.srt));
+}
+window.saveHistAudio = saveHistAudio; window.saveHistSRT = saveHistSRT;
+
+// --- WAV + SRT mode helpers ---
+let lastResult = null;
+function fmtTs(sec){
+  const ms = Math.round(sec * 1000);
+  const p = (n,l)=>String(n).padStart(l,'0');
+  return `${p(Math.floor(ms/3600000),2)}:${p(Math.floor(ms%3600000/60000),2)}:${p(Math.floor(ms%60000/1000),2)},${p(ms%1000,3)}`;
+}
+function buildSRT(al){
+  const chars = al.characters || [], st = al.character_start_times_seconds || [], en = al.character_end_times_seconds || [];
+  const cues = []; let cur = '', curStart = null, lastEnd = 0;
+  const flush = ()=>{ const t = cur.trim(); if(t && curStart !== null) cues.push({ start: curStart, end: Math.max(lastEnd, curStart + 0.3), text: t }); cur = ''; curStart = null; };
+  for(let i = 0; i < chars.length; i++){
+    const c = chars[i];
+    if(curStart === null){ if(!c.trim()) continue; curStart = st[i]; }
+    cur += c; if(typeof en[i] === 'number') lastEnd = en[i];
+    const dur = lastEnd - (curStart ?? lastEnd);
+    if(c === '။' || c === '\n') flush();
+    else if(cur.length >= 30 && (c === ' ' || c === '၊')) flush();
+    else if(dur > 6 && c === ' ') flush();
+  }
+  flush();
+  return cues.map((c,i)=>`${i+1}\n${fmtTs(c.start)} --> ${fmtTs(c.end)}\n${c.text}\n`).join('\n');
+}
+function pcmB64ToWavB64(pcmB64){
+  const bin = atob(pcmB64); const pcm = new Uint8Array(bin.length);
+  for(let i = 0; i < bin.length; i++) pcm[i] = bin.charCodeAt(i);
+  const wav = new Uint8Array(44 + pcm.length); const dv = new DataView(wav.buffer);
+  const wstr = (o,s)=>{ for(let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  wstr(0,'RIFF'); dv.setUint32(4, 36 + pcm.length, true); wstr(8,'WAVE'); wstr(12,'fmt ');
+  dv.setUint32(16,16,true); dv.setUint16(20,1,true); dv.setUint16(22,1,true);
+  dv.setUint32(24,44100,true); dv.setUint32(28,88200,true); dv.setUint16(32,2,true); dv.setUint16(34,16,true);
+  wstr(36,'data'); dv.setUint32(40, pcm.length, true); wav.set(pcm, 44);
+  let out = ''; const CH = 0x8000;
+  for(let i = 0; i < wav.length; i += CH) out += String.fromCharCode.apply(null, wav.subarray(i, i + CH));
+  return btoa(out);
+}
+function showResult(audioB64, audioName, audioMime, srtText){
+  lastResult = { audioB64, audioName, audioMime, srtText };
+  const row = document.getElementById('dl-row'); if(!row) return;
+  row.style.display = '';
+  const aBtn = document.getElementById('dl-audio'), sBtn = document.getElementById('dl-srt');
+  aBtn.textContent = '⬇ ' + audioName.split('.').pop().toUpperCase() + ' သိမ်း (Downloads)';
+  aBtn.onclick = ()=> saveViaBridge(lastResult.audioName, lastResult.audioMime, lastResult.audioB64);
+  if(srtText){ sBtn.style.display = ''; sBtn.onclick = ()=> saveViaBridge('tts-' + Date.now() + '.srt', 'text/plain', utf8B64(lastResult.srtText)); }
+  else sBtn.style.display = 'none';
+}
 
 // --- Generate: direct ElevenLabs call (Key lives only on this phone) ---
 async function generate(){
@@ -52,6 +118,8 @@ async function generate(){
   const setStatus = (t,c)=>{ status.textContent=t; status.style.color=c||'#a3a3a3'; };
   if(!text){ setStatus('❌ စာ အရင် ရိုက်/တင်ပါ','#f87171'); return; }
   if(!key){ setStatus('❌ API page မှာ ElevenLabs Key အရင် ထည့်ပါ','#f87171'); go('api'); return; }
+  const fmt = (document.getElementById('fmtSel') || {}).value || 'mp3';
+  if(fmt === 'wavsrt'){ await generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player }); return; }
   btn.disabled = true; setStatus('⏳ Generate လုပ်နေတယ်… စောင့်ပါ');
   try{
     const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
@@ -71,12 +139,46 @@ async function generate(){
     player.playbackRate = speed;
     player.play().catch(()=>{});
     setStatus('✅ ပြီးပြီ — Play နားထောင်ပါ','#4ade80');
+    { const fr = new FileReader(); fr.onload = ()=> showResult(String(fr.result).split(',')[1], 'tts-' + Date.now() + '.mp3', 'audio/mpeg', null); fr.readAsDataURL(blob); }
     if(blob.size < 1800000){
       const dataUrl = await new Promise(res=>{ const fr=new FileReader(); fr.onload=()=>res(fr.result); fr.readAsDataURL(blob); });
       saveHistory({ text, voiceName, audio: dataUrl });
     } else {
       saveHistory({ text, voiceName });
     }
+  }catch(e){
+    setStatus('❌ ' + e.message, '#f87171');
+  }finally{ btn.disabled = false; }
+}
+// --- Generate WAV + SRT: ElevenLabs with-timestamps endpoint ---
+async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player }){
+  if(text.length > 4900){ setStatus('❌ စာ ရှည်လွန်းတယ် — တစ်ခါကို စာလုံး ၄,၉၀၀ အောက် ထားပါ (ခွဲပြီး ထုတ်ပါ)','#f87171'); return; }
+  btn.disabled = true; setStatus('⏳ WAV + SRT ထုတ်နေတယ်… စောင့်ပါ');
+  try{
+    const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/with-timestamps?output_format=pcm_44100`, {
+      method:'POST',
+      headers:{ 'xi-api-key': key, 'Content-Type':'application/json', 'Accept':'application/json' },
+      body: JSON.stringify({ text, model_id:'eleven_multilingual_v2',
+        voice_settings:{ stability:0.5, similarity_boost:0.75, style:0.0, use_speaker_boost:true } })
+    });
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok){
+      let msg = `ElevenLabs ${r.status}`;
+      if(j.detail) msg += ' — ' + (j.detail.message || j.detail.status || '');
+      throw new Error(msg);
+    }
+    if(!j.audio_base64 || !j.alignment) throw new Error('timestamps ပြန်မရဘူး — ထပ် စမ်းကြည့်ပါ');
+    const wavB64 = pcmB64ToWavB64(j.audio_base64);
+    const srt = buildSRT(j.alignment);
+    const bin = atob(wavB64); const bytes = new Uint8Array(bin.length);
+    for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type:'audio/wav' }));
+    player.src = url; player.style.display = 'block';
+    player.playbackRate = speed;
+    player.play().catch(()=>{});
+    showResult(wavB64, 'tts-' + Date.now() + '.wav', 'audio/wav', srt);
+    setStatus('✅ ပြီးပြီ — WAV နဲ့ SRT နှစ်မျိုး လုံး အောက်မှာ သိမ်းလို့ ရပြီ','#4ade80');
+    saveHistory({ text, voiceName, srt });
   }catch(e){
     setStatus('❌ ' + e.message, '#f87171');
   }finally{ btn.disabled = false; }
