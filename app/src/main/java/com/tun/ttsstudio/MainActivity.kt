@@ -1,0 +1,187 @@
+package com.tun.ttsstudio
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.Base64
+import android.webkit.*
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import java.io.File
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var webView: WebView
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        webView = findViewById(R.id.webview)
+
+        with(webView.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true          // localStorage for API keys + history
+            databaseEnabled = true
+            allowFileAccess = true
+            allowContentAccess = true
+            mediaPlaybackRequiresUserGesture = false
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            cacheMode = WebSettings.LOAD_DEFAULT
+        }
+        // Microphone permission (for in-app voice recording / clone samples)
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 2001)
+        }
+        webView.webViewClient = WebViewClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            // Let the web app use the microphone when the user allows it
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val granted = request.resources.filter {
+                    it == PermissionRequest.RESOURCE_AUDIO_CAPTURE &&
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                }.toTypedArray()
+                if (granted.isNotEmpty()) request.grant(granted) else request.deny()
+            }
+            // For <input type="file"> (.txt / .srt upload + clone audio samples, multi-select supported)
+            override fun onShowFileChooser(
+                webView: WebView?, filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                this@MainActivity.filePathCallback = filePathCallback
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                }
+                startActivityForResult(Intent.createChooser(intent, "Choose file(s)"), 1001)
+                return true
+            }
+        }
+        // APK update downloads: hand them to the browser so the file actually downloads
+        webView.setDownloadListener { url, _, _, _, _ ->
+            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e: Exception) { /* no browser */ }
+        }
+        // Native bridge for in-app voice recording (clone samples)
+        webView.addJavascriptInterface(RecorderBridge(this, webView), "AndroidRecorder")
+        // Load local web app from assets — offline, no hosting needed
+        // To use hosted version instead, replace with your Space / domain URL:
+        // webView.loadUrl("https://your-tts-studio-url/")
+        webView.loadUrl("file:///android_asset/index.html")
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) webView.goBack() else finish()
+            }
+        })
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 1001) {
+            var results: Array<Uri>? = null
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                val clip = data.clipData
+                if (clip != null && clip.itemCount > 0) {
+                    results = Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+                } else if (data.data != null) {
+                    results = arrayOf(data.data!!)
+                }
+            }
+            filePathCallback?.onReceiveValue(results)
+            filePathCallback = null
+        }
+    }
+}
+
+/** Records a voice-clone sample (.m4a, AAC 128 kbps) for the web UI via @JavascriptInterface. */
+class RecorderBridge(private val activity: Activity, private val webView: WebView) {
+    private var recorder: MediaRecorder? = null
+    private var player: MediaPlayer? = null
+    private var sampleFile: File? = null
+    private var recStartMs: Long = 0
+
+    private fun callJs(expr: String) {
+        webView.post { webView.evaluateJavascript("window.NativeRec && window.NativeRec.$expr", null) }
+    }
+    private fun error(msg: String) = callJs("onError('${msg.replace("'", " ")}')")
+
+    @JavascriptInterface
+    fun startRecord() {
+        activity.runOnUiThread {
+            try {
+                if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.RECORD_AUDIO), 2001)
+                    error("Mic permission လိုတယ် — Allow နှိပ်ပြီး ပြန်စမ်းပါ")
+                    return@runOnUiThread
+                }
+                stopSample()
+                val f = File(activity.cacheDir, "clone_sample.m4a")
+                sampleFile = f
+                @Suppress("DEPRECATION")
+                val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(activity) else MediaRecorder()
+                mr.setAudioSource(MediaRecorder.AudioSource.MIC)
+                mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                mr.setAudioEncodingBitRate(128000)
+                mr.setAudioSamplingRate(44100)
+                mr.setOutputFile(f.absolutePath)
+                mr.prepare(); mr.start()
+                recorder = mr
+                recStartMs = System.currentTimeMillis()
+                callJs("onStarted()")
+            } catch (e: Exception) {
+                error("Record မရဘူး: ${e.message ?: "unknown"}")
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun stopRecord() {
+        activity.runOnUiThread {
+            try { recorder?.stop() } catch (e: Exception) { /* too short / already stopped */ }
+            recorder?.release(); recorder = null
+            val sec = ((System.currentTimeMillis() - recStartMs) / 1000).toInt()
+            callJs("onStopped($sec)")
+        }
+    }
+
+    @JavascriptInterface
+    fun getSampleBase64(): String {
+        val f = sampleFile ?: return ""
+        if (!f.exists()) return ""
+        return try { Base64.encodeToString(f.readBytes(), Base64.NO_WRAP) } catch (e: Exception) { "" }
+    }
+
+    @JavascriptInterface
+    fun playSample() {
+        activity.runOnUiThread {
+            val f = sampleFile ?: return@runOnUiThread
+            if (!f.exists()) return@runOnUiThread
+            try {
+                stopSample()
+                player = MediaPlayer().apply {
+                    setDataSource(f.absolutePath); prepare(); start()
+                    setOnCompletionListener { stopSample() }
+                }
+            } catch (e: Exception) { /* ignore */ }
+        }
+    }
+
+    @JavascriptInterface
+    fun stopSample() {
+        try { player?.stop() } catch (e: Exception) { /* ignore */ }
+        player?.release(); player = null
+    }
+}
