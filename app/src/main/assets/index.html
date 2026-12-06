@@ -44,12 +44,14 @@
       <div style="border-top:1px solid #333;padding-top:12px">
         <label>ဒါမှမဟုတ် — app ထဲမှာ တိုက်ရိုက် Record လုပ်</label><br/><br/>
         <label>📜 Record လုပ်ရင်း ဖတ်ရမယ့် စာသား</label>
-        <div id="read-script" style="font-size:17px;line-height:1.9;background:#111;border:1px solid #333;border-radius:12px;padding:14px;margin:8px 0"></div>
+        <div style="position:sticky;top:0;background:#171717;padding:10px 0;z-index:5">
+          <button class="btn" id="recBtn" type="button">🔴 Record စတင်</button>
+          <p id="rec-status" style="font-size:13px;color:#a3a3a3;margin:6px 0 0"></p>
+          <button class="btn btn-gray" id="recPlayBtn" type="button" style="display:none;margin-top:8px">▶ Record ပြန် နားထောင်</button>
+        </div>
+        <div id="read-script" style="font-size:18px;line-height:1.9;background:#111;border:1px solid #333;border-radius:12px;padding:14px;margin:8px 0"></div>
         <button class="btn btn-gray" id="scriptBtn" type="button">🔀 စာသား အသစ် ပြောင်း (၃ ပုဒ် ရှိတယ်)</button>
-        <p style="font-size:12px;color:#a3a3a3">ပုံမှန် ပြောနေကျ လေသံနဲ့ပဲ ဖတ်ပါ — သရုပ်ဆောင် စရာ မလိုဘူး။ ၃ ပုဒ် လုံး record လုပ်ပြီး ဖိုင်တွေ အနေနဲ့ ပေါင်းတင်ပြီး train ရင် အသံ ပိုတူတယ်၊ ဒါမှမဟုတ် တစ်ပုဒ်ချင်း record → train လည်း ရတယ်။</p>
-        <button class="btn btn-gray" id="recBtn" type="button">🔴 Record စတင်</button>
-        <p id="rec-status" style="font-size:13px;color:#a3a3a3"></p>
-        <button class="btn btn-gray" id="recPlayBtn" type="button" style="display:none">▶ Record ပြန် နားထောင်</button>
+        <p style="font-size:12px;color:#a3a3a3">ပုံမှန် ပြောနေကျ လေသံနဲ့ပဲ ဖတ်ပါ — သရုပ်ဆောင် စရာ မလိုဘူး။ Record ခလုတ်က စာဖတ်ရင်း scroll လုပ်ရင်လည်း အပေါ်မှာ ကပ်နေမယ်။ ၃ ပုဒ် လုံး record လုပ်ပြီး ဖိုင်တွေ အနေနဲ့ ပေါင်းတင်ပြီး train ရင် အသံ ပိုတူတယ်၊ ဒါမှမဟုတ် တစ်ပုဒ်ချင်း record → train လည်း ရတယ်။</p>
       </div>
       <br/><button class="btn" id="cloneBtn">🎙 Train Clone</button>
       <p id="clone-status" style="font-size:13px;color:#a3a3a3"></p>
@@ -80,7 +82,7 @@
   <section class="page" id="page-settings"><h2>Settings</h2><div class="card">Default speed, voice, storage, clear history controls here.</div></section>
 
   <!-- About -->
-  <section class="page" id="page-about"><h2>About</h2><div class="card">TTS Studio v1.5.0<br/>ElevenLabs TTS • Voice Clone (file upload + in-app record) • History<br/><br/><button class="btn btn-gray" onclick="checkUpdate(true)">🔄 Update စစ်မယ်</button><p id="update-status" style="font-size:13px;color:#a3a3a3;margin:8px 0 0"></p></div></section>
+  <section class="page" id="page-about"><h2>About</h2><div class="card">TTS Studio v1.6.0<br/>ElevenLabs TTS • Voice Clone (file upload + in-app record) • History<br/><br/><button class="btn btn-gray" onclick="checkUpdate(true)">🔄 Update စစ်မယ်</button><p id="update-status" style="font-size:13px;color:#a3a3a3;margin:8px 0 0"></p></div></section>
 </main>
 
 <nav class="nav">
