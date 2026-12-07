@@ -14,9 +14,21 @@ window.go = go;
 const KEY_FIELDS = {
   tts_eleven_key: ['gs-eleven','api-eleven'],
   tts_gemini_key: ['api-gemini'],
+  tts_google_key: ['api-google'],
+  tts_azure_key: ['api-azure'],
+  tts_azure_region: ['api-azure-region'],
+  tts_openai_key: ['api-openai'],
   tts_worker_url: ['gs-worker','api-worker'],
   tts_custom_voice: ['custom-voice'],
 };
+// Key format -> provider, so pasting a key can select its provider automatically.
+// AIza is shared by Gemini and Google Cloud, so it never auto-switches.
+function detectProvider(v){
+  if(/^sk_/.test(v)) return 'eleven';
+  if(/^sk-(proj-)?[A-Za-z0-9]/.test(v)) return 'openai';
+  if(/^[0-9a-f]{32}$/i.test(v)) return 'azure';
+  return null;
+}
 function syncKeys(){
   for(const [storeId, inputIds] of Object.entries(KEY_FIELDS)){
     const v = localStorage.getItem(storeId) || '';
@@ -30,6 +42,11 @@ function bindKeys(){
       if(el) el.addEventListener('input', ()=>{
         localStorage.setItem(storeId, el.value.trim());
         syncKeys();
+        const det = detectProvider(el.value.trim());
+        if(det && localStorage.getItem('tts_provider') !== det){
+          localStorage.setItem('tts_provider', det);
+          if(window.applyProvider) window.applyProvider();
+        }
       });
     });
   }
@@ -38,6 +55,10 @@ function bindKeys(){
 window.Keys = {
   eleven: ()=> localStorage.getItem('tts_eleven_key') || '',
   gemini: ()=> localStorage.getItem('tts_gemini_key') || '',
+  google: ()=> localStorage.getItem('tts_google_key') || '',
+  azure: ()=> localStorage.getItem('tts_azure_key') || '',
+  azureRegion: ()=> (localStorage.getItem('tts_azure_region') || '').trim() || 'southeastasia',
+  openai: ()=> localStorage.getItem('tts_openai_key') || '',
   worker: ()=> (localStorage.getItem('tts_worker_url') || '').replace(/\/$/,''),
   customVoice: ()=> (localStorage.getItem('tts_custom_voice') || '').trim(),
 };
@@ -75,7 +96,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
 });
 
 // --- In-app update check via GitHub Releases (repo: flygodkd1/tts-studio-android) ---
-const APP_VERSION = '1.24.0';
+const APP_VERSION = '1.25.0';
 const UPDATE_REPO = 'flygodkd1/tts-studio-android';
 function verNewer(a, b){ // is a > b ? (x.y.z)
   const pa = a.split('.').map(Number), pb = b.split('.').map(Number);
