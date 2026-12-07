@@ -361,6 +361,12 @@ function applyProvider(){
       ms.innerHTML = `<option value="gemini-2.5-pro-preview-tts" ${savedM === 'gemini-2.5-pro-preview-tts' ? 'selected' : ''}>Pro — မြန်မာ အသံထွက် ပိုမှန် (အကြံပြု)</option><option value="gemini-2.5-flash-preview-tts" ${savedM === 'gemini-2.5-flash-preview-tts' ? 'selected' : ''}>Flash — မြန်, စျေး သက်သာ</option>`;
     }
   }
+  const nrow = document.getElementById('provNatRow');
+  if(nrow){
+    nrow.style.display = (prov === 'gemini' || prov === 'google') ? '' : 'none';
+    const ns = document.getElementById('natSel');
+    if(ns) ns.value = localStorage.getItem('tts_nat') || 'on';
+  }
   const fs = document.getElementById('fmtSel');
   if(fs){
     for(const o of fs.options) if(o.value === 'wavsrt' || o.value === 'mp3srt') o.disabled = !isEl;
@@ -395,13 +401,25 @@ function fillProvVoices(prov, liveNames){
 }
 window.applyProvider = applyProvider;
 function escXml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;'); }
+// Natural-speech formula for the Google providers: engines read flat when fed
+// raw text, so (a) Gemini gets a style direction it follows without reading it
+// aloud, and (b) Google Cloud gets SSML with human-like pauses at Burmese
+// sentence/comma boundaries (SSML only on tiers that fully support it —
+// Studio/Chirp already phrase naturally on plain text).
+function natOn(){ return (localStorage.getItem('tts_nat') || 'on') === 'on'; }
+const GEM_STYLE = 'Speak in a natural, expressive human narration style — lively intonation with ups and downs, clear pronunciation, and natural pauses between sentences, like a person telling a story: ';
+function googleSsml(text){
+  const esc = escXml(text).replace(/။/g, '။<break time="320ms"/>').replace(/၊/g, '၊<break time="140ms"/>');
+  return `<speak>${esc}</speak>`;
+}
 // One chunk from a non-ElevenLabs provider -> { kind:'mp3', bytes } or { kind:'pcm', bytes, rate }
 async function synthChunk(prov, key, text, voice, speed, wantWav){
   if(prov === 'gemini'){
     const model = localStorage.getItem('tts_gemini_model') || 'gemini-2.5-pro-preview-tts';
+    const spoken = natOn() ? GEM_STYLE + text : text;
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
       method:'POST', headers:{ 'Content-Type':'application/json' },
-      body: JSON.stringify({ contents:[{ parts:[{ text }] }], generationConfig:{ responseModalities:['AUDIO'], speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName: voice } } } } })
+      body: JSON.stringify({ contents:[{ parts:[{ text: spoken }] }], generationConfig:{ responseModalities:['AUDIO'], speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName: voice } } } } })
     });
     const j = await r.json().catch(()=>({}));
     if(!r.ok) throw new Error('Gemini ' + r.status + ' — ' + ((j.error && j.error.message) || 'Key စစ်ပါ'));
@@ -411,9 +429,10 @@ async function synthChunk(prov, key, text, voice, speed, wantWav){
     return { kind:'pcm', bytes: b64ToBytes(hit.inlineData.data), rate: 24000 };
   }
   if(prov === 'google'){
+    const useSsml = natOn() && gTier(voice) <= 3;
     const r = await fetch(`https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(key)}`, {
       method:'POST', headers:{ 'Content-Type':'application/json' },
-      body: JSON.stringify({ input:{ text }, voice:{ languageCode:'my-MM', name: voice }, audioConfig:{ audioEncoding: wantWav ? 'LINEAR16' : 'MP3', speakingRate: Math.min(4, Math.max(0.25, speed)) } })
+      body: JSON.stringify({ input: useSsml ? { ssml: googleSsml(text) } : { text }, voice:{ languageCode:'my-MM', name: voice }, audioConfig:{ audioEncoding: wantWav ? 'LINEAR16' : 'MP3', speakingRate: Math.min(4, Math.max(0.25, speed)) } })
     });
     const j = await r.json().catch(()=>({}));
     if(!r.ok || !j.audioContent) throw new Error('Google ' + r.status + ' — ' + ((j.error && j.error.message) || 'Key / API enable စစ်ပါ'));
@@ -788,6 +807,8 @@ document.addEventListener('DOMContentLoaded', ()=>{
   if(pv) pv.addEventListener('change', ()=> localStorage.setItem('tts_pvoice_' + curProvider(), pv.value));
   const pm = document.getElementById('provModel');
   if(pm) pm.addEventListener('change', ()=> localStorage.setItem('tts_gemini_model', pm.value));
+  const ns = document.getElementById('natSel');
+  if(ns) ns.addEventListener('change', ()=> localStorage.setItem('tts_nat', ns.value));
   applyProvider();
   const btn = document.getElementById('genBtn');
   if(btn) btn.addEventListener('click', generate);
