@@ -177,7 +177,8 @@ class SaveBridge(private val activity: Activity) {
 class RecorderBridge(private val activity: Activity, private val webView: WebView) {
     private var recorder: MediaRecorder? = null
     private var player: MediaPlayer? = null
-    private var sampleFile: File? = null
+    private var currentFile: File? = null
+    private val sampleFiles = mutableListOf<File>()
     private var recStartMs: Long = 0
 
     private fun callJs(expr: String) {
@@ -196,8 +197,8 @@ class RecorderBridge(private val activity: Activity, private val webView: WebVie
                     return@runOnUiThread
                 }
                 stopSample()
-                val f = File(activity.cacheDir, "clone_sample.m4a")
-                sampleFile = f
+                val f = File(activity.cacheDir, "clone_sample_${System.currentTimeMillis()}.m4a")
+                currentFile = f
                 @Suppress("DEPRECATION")
                 val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(activity) else MediaRecorder()
                 mr.setAudioSource(MediaRecorder.AudioSource.MIC)
@@ -222,21 +223,35 @@ class RecorderBridge(private val activity: Activity, private val webView: WebVie
             try { recorder?.stop() } catch (e: Exception) { /* too short / already stopped */ }
             recorder?.release(); recorder = null
             val sec = ((System.currentTimeMillis() - recStartMs) / 1000).toInt()
+            val f = currentFile
+            if (f != null && f.exists() && f.length() > 1000 && sec >= 1) sampleFiles.add(f)
             callJs("onStopped($sec)")
         }
     }
 
     @JavascriptInterface
-    fun getSampleBase64(): String {
-        val f = sampleFile ?: return ""
+    fun getSampleBase64(): String = getSampleBase64At(sampleFiles.size - 1)
+
+    @JavascriptInterface
+    fun getSampleBase64At(index: Int): String {
+        val f = sampleFiles.getOrNull(index) ?: return ""
         if (!f.exists()) return ""
         return try { Base64.encodeToString(f.readBytes(), Base64.NO_WRAP) } catch (e: Exception) { "" }
     }
 
     @JavascriptInterface
+    fun getSampleCount(): Int = sampleFiles.size
+
+    @JavascriptInterface
+    fun clearSamples() {
+        for (f in sampleFiles) try { f.delete() } catch (e: Exception) { /* ignore */ }
+        sampleFiles.clear()
+    }
+
+    @JavascriptInterface
     fun playSample() {
         activity.runOnUiThread {
-            val f = sampleFile ?: return@runOnUiThread
+            val f = sampleFiles.lastOrNull() ?: return@runOnUiThread
             if (!f.exists()) return@runOnUiThread
             try {
                 stopSample()
