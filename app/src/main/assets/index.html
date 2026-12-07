@@ -27,6 +27,19 @@
   <section class="page" id="page-tts">
     <h2>TTS Generator</h2>
     <div class="card">
+      <label>Provider — ဘယ် service နဲ့ ထုတ်မလဲ (Key ကို API page မှာ ထည့်)</label>
+      <select class="input" id="provSel">
+        <option value="eleven">ElevenLabs — ကိုယ့်အသံ Clone + SRT (sk_ key)</option>
+        <option value="gemini">Google Gemini TTS — AI Studio key (AIza)</option>
+        <option value="google">Google Cloud TTS — မြန်မာ အသံ (AIza key)</option>
+        <option value="azure">Microsoft Azure — Thiha / Nilar မြန်မာ အသံ</option>
+        <option value="openai">OpenAI TTS — sk- key (မြန်မာ စမ်းရန်)</option>
+      </select>
+      <div id="provVoiceRow" style="display:none"><br/><label>အသံ (Voice)</label><select class="input" id="provVoice"></select></div>
+      <p id="provHint" style="font-size:12px;color:#a3a3a3;margin:8px 0 0"></p>
+    </div>
+    <br/>
+    <div class="card" id="elVoiceCard">
       <label>Voice</label>
       <select class="input" id="voice"><option value="21m00Tcm4TlvDq8ikWAM">Rachel — Calm</option><option value="EXAVITQu4vr4xnSDxMaL">Bella — Bright</option><option value="ErXwobaYiN019PkySvjV">Antoni — Deep</option></select><br/><br/>
       <label>🎙 ကျွန်တော့် အသံတွေ (Clone ထားတာတွေ — ရွေးရင် အဲ့ဒီ အသံနဲ့ ထုတ်မယ်)</label>
@@ -35,7 +48,7 @@
       <input class="input" id="custom-voice" placeholder="Voice ID ကို ဒီမှာ paste လုပ်"/><br/><br/>
     </div>
     <br/>
-    <div class="card">
+    <div class="card" id="elLibCard">
       <h3 style="margin-top:0">📚 Voice Library — ဘယ်အသံက ဘယ်သူ့ဟာ</h3>
       <div id="voiceLib"><p style="color:#a3a3a3;font-size:13px">Loading…</p></div>
       <button class="btn btn-gray" id="syncVoicesBtn" type="button">↻ ElevenLabs account က အသံတွေ ဆွဲယူ</button>
@@ -48,7 +61,7 @@
       <p style="font-size:12px;color:#a3a3a3">Library က ဖုန်းထဲမှာ သိမ်းတာ — ဒီမှာ ဖျက်ရင် app ထဲကပဲ ပျက်မယ်၊ ElevenLabs account ထဲက အသံ မပျက်ဘူး။</p>
     </div>
     <br/>
-    <div class="card">
+    <div class="card" id="elCloneCard">
       <h3 style="margin-top:0">🎙 Voice Clone — အသံ Train</h3>
       <p style="color:#a3a3a3;font-size:13px">ကိုယ့်အသံ ဖိုင် တင်ပြီး ကိုယ်ပိုင် အသံ train လို့ရတယ်။ အသံသန့်လေ၊ ကြာလေ (၁ မိနစ် အထက်) တူလေ မှန်လေ။ ElevenLabs <b>Starter plan နှင့်အထက်</b> လိုတယ်။</p>
       <label>Clone နာမည်</label>
@@ -81,10 +94,12 @@
       <br/><br/><label>Speed <span id="spv">1.00x</span></label>
       <input type="range" id="speed" min="0.5" max="2" step="0.05" value="1" style="width:100%" oninput="document.getElementById('spv').textContent=Number(this.value).toFixed(2)+'x'"/>
       <br/><br/><label>Output ပုံစံ</label>
+      <div id="elModelBlock">
       <div style="font-weight:700;margin:18px 0 8px;">Model</div>
       <select class="input" id="modelSel"><option value="eleven_v4">Eleven v4 — မြန်မာ အသံထွက် ပိုပီ (အကြံပြု)</option><option value="eleven_multilingual_v2">Multilingual v2 (ပုံမှန်)</option></select>
       <div style="font-weight:700;margin:18px 0 8px;">အသံ ပုံစံ (Stability)</div>
       <select class="input" id="stabSel"><option value="0.75">⚖️ အလယ်အလတ် — ပီပြီး active မျှတယ် (အကြံပြု)</option><option value="1.0">🔒 တည်ငြိမ် (Robust) — repeat အနည်းဆုံး, အသံ နည်းနည်း ပြား</option><option value="0.5">🎭 သဘာဝ (Natural) — အသံ အတက်အကျ များ, active အဖြစ် ဆုံး, repeat ရှိနိုင်</option></select>
+      </div>
       <select class="input" id="fmtSel"><option value="mp3">MP3 (ပုံမှန်)</option><option value="wavsrt">🎬 WAV + SRT — script ပေးရုံနဲ့ နှစ်မျိုး တန်း ထွက်</option><option value="mp3srt">🎬 MP3 + SRT — ဖိုင် သေးတယ် + SRT ပါတယ်</option></select>
       <br/><br/><button class="btn" id="genBtn"><i class="fa-solid fa-play"></i> Generate</button>
       <p id="status" style="color:#a3a3a3;font-size:13px"></p>
@@ -103,6 +118,9 @@
     <h2>API & Worker</h2>
     <div class="card"><label>ElevenLabs API</label><input class="input" id="api-eleven" placeholder="sk_..."/><br/><br/><button class="btn btn-gray" id="test-eleven">Connect & Test</button><p id="st-eleven" style="font-size:13px;margin:8px 0 0"></p></div><br/>
     <div class="card"><label>Gemini API</label><input class="input" id="api-gemini" placeholder="AIza..."/><br/><br/><button class="btn btn-gray" id="test-gemini">Connect & Test</button><p id="st-gemini" style="font-size:13px;margin:8px 0 0"></p></div><br/>
+    <div class="card"><label>Google Cloud TTS API</label><input class="input" id="api-google" placeholder="AIza..."/><p style="font-size:12px;color:#a3a3a3">Google Cloud Console မှာ <b>Cloud Text-to-Speech API</b> ကို enable လုပ်ထားတဲ့ project ရဲ့ key ဖြစ်ရမယ်</p><button class="btn btn-gray" id="test-google">Connect & Test</button><p id="st-google" style="font-size:13px;margin:8px 0 0"></p></div><br/>
+    <div class="card"><label>Microsoft Azure Speech</label><input class="input" id="api-azure" placeholder="Speech resource key (32 လုံး)"/><br/><br/><label>Region</label><input class="input" id="api-azure-region" placeholder="southeastasia"/><br/><br/><button class="btn btn-gray" id="test-azure">Connect & Test</button><p id="st-azure" style="font-size:13px;margin:8px 0 0"></p></div><br/>
+    <div class="card"><label>OpenAI API</label><input class="input" id="api-openai" placeholder="sk-..."/><br/><br/><button class="btn btn-gray" id="test-openai">Connect & Test</button><p id="st-openai" style="font-size:13px;margin:8px 0 0"></p></div><br/>
     <div class="card"><label>Worker URL (optional — မရှိလည်း TTS ရတယ်)</label><input class="input" id="api-worker" placeholder="https://...workers.dev"/><br/><br/><button class="btn btn-gray" id="test-worker">Connect & Test</button><p id="st-worker" style="font-size:13px;margin:8px 0 0"></p></div>
   </section>
 
@@ -110,7 +128,7 @@
   <section class="page" id="page-settings"><h2>Settings</h2><div class="card">Default speed, voice, storage, clear history controls here.</div></section>
 
   <!-- About -->
-  <section class="page" id="page-about"><h2>About</h2><div class="card">TTS Studio v1.24.0<br/>ElevenLabs TTS • Voice Clone (file upload + in-app record) • History<br/><br/><button class="btn btn-gray" onclick="checkUpdate(true)">🔄 Update စစ်မယ်</button><p id="update-status" style="font-size:13px;color:#a3a3a3;margin:8px 0 0"></p></div></section>
+  <section class="page" id="page-about"><h2>About</h2><div class="card">TTS Studio v1.25.0<br/>ElevenLabs TTS • Voice Clone (file upload + in-app record) • History<br/><br/><button class="btn btn-gray" onclick="checkUpdate(true)">🔄 Update စစ်မယ်</button><p id="update-status" style="font-size:13px;color:#a3a3a3;margin:8px 0 0"></p></div></section>
 </main>
 
 <nav class="nav">
@@ -123,4 +141,4 @@
 <script src="js/app.js"></script><script src="js/tts.js"></script><script src="js/api.js"></script>
 </body></html>
 
-<!-- v1.24.0 -->
+<!-- v1.25.0 -->
