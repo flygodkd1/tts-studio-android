@@ -62,13 +62,15 @@
         <div style="position:sticky;top:0;background:#171717;padding:10px 0;z-index:5">
           <button class="btn" id="recBtn" type="button">🔴 Record စတင်</button>
           <p id="rec-status" style="font-size:13px;color:#a3a3a3;margin:6px 0 0"></p>
-          <button class="btn btn-gray" id="recPlayBtn" type="button" style="display:none;margin-top:8px">▶ Record ပြန် နားထောင်</button>
+          <button class="btn btn-gray" id="recPlayBtn" type="button" style="display:none;margin-top:8px">▶ နောက်ဆုံး Record ပြန် နားထောင်</button>
+          <button class="btn btn-gray" id="recClearBtn" type="button" style="display:none;margin-top:8px">🗑 Record တွေ အကုန် ရှင်း</button>
         </div>
         <div id="read-script" style="font-size:18px;line-height:1.9;background:#111;border:1px solid #333;border-radius:12px;padding:14px;margin:8px 0"></div>
         <button class="btn btn-gray" id="scriptBtn" type="button">🔀 စာသား အသစ် ပြောင်း (၃ ပုဒ် ရှိတယ်)</button>
         <p style="font-size:12px;color:#a3a3a3">ပုံမှန် ပြောနေကျ လေသံနဲ့ပဲ ဖတ်ပါ — သရုပ်ဆောင် စရာ မလိုဘူး။ Record ခလုတ်က စာဖတ်ရင်း scroll လုပ်ရင်လည်း အပေါ်မှာ ကပ်နေမယ်။ ၃ ပုဒ် လုံး record လုပ်ပြီး ဖိုင်တွေ အနေနဲ့ ပေါင်းတင်ပြီး train ရင် အသံ ပိုတူတယ်၊ ဒါမှမဟုတ် တစ်ပုဒ်ချင်း record → train လည်း ရတယ်။</p>
       </div>
       <br/><button class="btn" id="cloneBtn">🎙 Train Clone</button>
+      <p style="font-size:12px;color:#fbbf24">⚠️ Train တစ်ခါ နှိပ်တိုင်း အသံ <b>အသစ် တစ်ခု</b> ဖြစ်တယ် — ရှိပြီးသား အသံထဲ sample ထပ်ပေါင်းတာ မဟုတ်ဘူး။ ဒါကြောင့် record အပုဒ်တွေ + ဖိုင်တွေ <b>အကုန် စုပြီးမှ တစ်ခါတည်း</b> Train ပါ။</p>
       <p id="clone-status" style="font-size:13px;color:#a3a3a3"></p>
     </div>
     <br/>
@@ -104,7 +106,7 @@
   <section class="page" id="page-settings"><h2>Settings</h2><div class="card">Default speed, voice, storage, clear history controls here.</div></section>
 
   <!-- About -->
-  <section class="page" id="page-about"><h2>About</h2><div class="card">TTS Studio v1.11.0<br/>ElevenLabs TTS • Voice Clone (file upload + in-app record) • History<br/><br/><button class="btn btn-gray" onclick="checkUpdate(true)">🔄 Update စစ်မယ်</button><p id="update-status" style="font-size:13px;color:#a3a3a3;margin:8px 0 0"></p></div></section>
+  <section class="page" id="page-about"><h2>About</h2><div class="card">TTS Studio v1.12.0<br/>ElevenLabs TTS • Voice Clone (file upload + in-app record) • History<br/><br/><button class="btn btn-gray" onclick="checkUpdate(true)">🔄 Update စစ်မယ်</button><p id="update-status" style="font-size:13px;color:#a3a3a3;margin:8px 0 0"></p></div></section>
 </main>
 
 <nav class="nav">
