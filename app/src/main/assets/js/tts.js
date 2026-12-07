@@ -39,7 +39,15 @@ window.TTS = { parseSRT, loadFile, saveHistory, renderHistory };
 
 // --- Save files into the phone's Downloads via the native bridge ---
 function utf8B64(s){ return btoa(unescape(encodeURIComponent(s))); }
-async function saveViaBridge(name, mime, b64){
+// Saves are serialized through a queue: the native bridge streams into ONE
+// temp file, so two saves must never overlap.
+let _saveQueue = Promise.resolve();
+function saveViaBridge(name, mime, b64){
+  const p = _saveQueue.then(()=> _saveViaBridgeNow(name, mime, b64));
+  _saveQueue = p.catch(()=>{});
+  return p;
+}
+async function _saveViaBridgeNow(name, mime, b64){
   // Chunked save: a single giant base64 string silently fails across the JS
   // bridge for big audio files, so stream it in 256 KB pieces instead.
   if(window.AndroidSave && AndroidSave.saveStart){
@@ -232,6 +240,12 @@ function showResult(audioB64, audioName, audioMime, srtText){
   if(srtText){ sBtn.style.display = ''; sBtn.onclick = ()=> saveViaBridge('tts-' + Date.now() + '.srt', 'text/plain', utf8B64(lastResult.srtText)); }
   else sBtn.style.display = 'none';
 }
+// Auto-save every fresh result into Downloads so leaving the app loses nothing.
+function autoSaveResult(){
+  if(!lastResult) return;
+  saveViaBridge(lastResult.audioName, lastResult.audioMime, lastResult.audioB64);
+  if(lastResult.srtText) saveViaBridge(lastResult.audioName.replace(/\.[^.]+$/, '') + '.srt', 'text/plain', utf8B64(lastResult.srtText));
+}
 
 // --- Generate: direct ElevenLabs call (Key lives only on this phone) ---
 // Model choice: Eleven v4 officially supports Burmese ('my') — multilingual v2 does NOT,
@@ -284,8 +298,8 @@ async function generate(){
     player.src = url; player.style.display='block';
     player.playbackRate = speed;
     player.play().catch(()=>{});
-    setStatus('✅ ပြီးပြီ — Play နားထောင်ပါ','#4ade80');
-    { const fr = new FileReader(); fr.onload = ()=> showResult(String(fr.result).split(',')[1], 'tts-' + Date.now() + '.mp3', 'audio/mpeg', null); fr.readAsDataURL(blob); }
+    setStatus('✅ ပြီးပြီ — Downloads ထဲ auto-save လုပ်ထားတယ်','#4ade80');
+    { const fr = new FileReader(); fr.onload = ()=>{ showResult(String(fr.result).split(',')[1], 'tts-' + Date.now() + '.mp3', 'audio/mpeg', null); autoSaveResult(); }; fr.readAsDataURL(blob); }
     if(blob.size < 1800000){
       const dataUrl = await new Promise(res=>{ const fr=new FileReader(); fr.onload=()=>res(fr.result); fr.readAsDataURL(blob); });
       saveHistory({ text, voiceName, audio: dataUrl });
@@ -406,7 +420,8 @@ async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus,
     player.playbackRate = speed;
     player.play().catch(()=>{});
     showResult(b64, fname, mime, srt);
-    setStatus(`✅ ပြီးပြီ — ${label} နှစ်မျိုး လုံး အောက်မှာ သိမ်းလို့ ရပြီ`,'#4ade80');
+    autoSaveResult();
+    setStatus(`✅ ပြီးပြီ — ${label} နှစ်မျိုး လုံး Downloads ထဲ auto-save လုပ်ထားတယ်`,'#4ade80');
     saveHistory({ text, voiceName, srt });
   }catch(e){
     setStatus('❌ ' + e.message, '#f87171');
