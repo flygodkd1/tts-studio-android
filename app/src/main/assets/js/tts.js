@@ -254,7 +254,7 @@ function ttsModel(){
   return (document.getElementById('modelSel') || {}).value || localStorage.getItem('tts_model') || 'eleven_v4';
 }
 function modelBody(model){
-  if(model === 'eleven_v4') return { model_id:'eleven_v4', language_code:'my', voice_settings:{ stability:0.5, similarity_boost:0.85 } };
+  if(model === 'eleven_v4') return { model_id:'eleven_v4', language_code:'my', voice_settings:{ stability:1.0, similarity_boost:0.85 } };
   return { model_id:'eleven_multilingual_v2', voice_settings:{ stability:0.5, similarity_boost:0.85, style:0.0, use_speaker_boost:true } };
 }
 async function generate(){
@@ -310,8 +310,11 @@ async function generate(){
     setStatus('❌ ' + e.message, '#f87171');
   }finally{ btn.disabled = false; }
 }
-// Split a long script into <=max-char chunks at sentence boundaries (ElevenLabs limit ~5,000/req)
-function splitText(text, max = 4500){
+// Split a long script into <=max-char chunks at sentence boundaries (ElevenLabs limit ~5,000/req).
+// Kept short on purpose: Eleven v4 starts repeating/stuttering on long inputs,
+// so ~1,800-char chunks keep the narration stable. Cost is per character, so
+// smaller chunks do not use extra credits.
+function splitText(text, max = 1800){
   const sents = text.match(/[^။\n]+[။\n]*/g) || [text];
   const parts = []; let cur = '';
   for(const s of sents){
