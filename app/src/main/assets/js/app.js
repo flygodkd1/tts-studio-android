@@ -42,9 +42,16 @@ window.Keys = {
   customVoice: ()=> (localStorage.getItem('tts_custom_voice') || '').trim(),
 };
 document.addEventListener('DOMContentLoaded', bindKeys);
+document.addEventListener('DOMContentLoaded', ()=>{
+  const ms = document.getElementById('modelSel');
+  if(ms){
+    ms.value = localStorage.getItem('tts_model') || 'eleven_v4';
+    ms.addEventListener('change', ()=> localStorage.setItem('tts_model', ms.value));
+  }
+});
 
 // --- In-app update check via GitHub Releases (repo: flygodkd1/tts-studio-android) ---
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.15.0';
 const UPDATE_REPO = 'flygodkd1/tts-studio-android';
 function verNewer(a, b){ // is a > b ? (x.y.z)
   const pa = a.split('.').map(Number), pb = b.split('.').map(Number);
