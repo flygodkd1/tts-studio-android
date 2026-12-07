@@ -178,6 +178,67 @@ class SaveBridge(private val activity: Activity) {
             toast("❌ Save မရဘူး: ${e.message}")
         }
     }
+    // --- Chunked save: one giant base64 string through the JS bridge fails
+    // silently for big audio files, so JS streams the file in small pieces. ---
+    private var partOut: java.io.OutputStream? = null
+    private var partFile: File? = null
+    private var partName: String = ""
+    private var partMime: String = ""
+
+    @JavascriptInterface
+    fun saveStart(name: String, mime: String): Boolean {
+        return try {
+            partName = name; partMime = mime
+            partFile = File(activity.cacheDir, "save_part.bin")
+            partOut = partFile!!.outputStream()
+            true
+        } catch (e: Exception) { false }
+    }
+
+    @JavascriptInterface
+    fun saveChunk(b64: String): Boolean {
+        return try {
+            partOut?.write(Base64.decode(b64, Base64.DEFAULT))
+            true
+        } catch (e: Exception) { false }
+    }
+
+    @JavascriptInterface
+    fun saveCancel() {
+        try { partOut?.close() } catch (e: Exception) { }
+        partOut = null
+        try { partFile?.delete() } catch (e: Exception) { }
+    }
+
+    @JavascriptInterface
+    fun saveFinish(): Boolean {
+        return try {
+            partOut?.close(); partOut = null
+            val f = partFile ?: throw Exception("no data")
+            if (Build.VERSION.SDK_INT >= 29) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, partName)
+                    put(MediaStore.Downloads.MIME_TYPE, partMime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = activity.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw Exception("Downloads မှာ ဖိုင် မဆောက်နိုင်ဘူး")
+                activity.contentResolver.openOutputStream(uri)?.use { out ->
+                    f.inputStream().use { it.copyTo(out) }
+                } ?: throw Exception("ဖိုင် မရေးနိုင်ဘူး")
+            } else {
+                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                File(dir, partName).outputStream().use { out -> f.inputStream().use { it.copyTo(out) } }
+            }
+            f.delete()
+            toast("✅ Downloads ထဲ သိမ်းပြီ: $partName")
+            true
+        } catch (e: Exception) {
+            toast("❌ Save မရဘူး: ${e.message}")
+            false
+        }
+    }
+
     private fun toast(t: String) {
         activity.runOnUiThread { android.widget.Toast.makeText(activity, t, android.widget.Toast.LENGTH_LONG).show() }
     }
