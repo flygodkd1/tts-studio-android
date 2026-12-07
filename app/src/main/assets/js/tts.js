@@ -330,8 +330,8 @@ const PROV_VOICES = {
 const PROV_LABEL = { eleven:'ElevenLabs', gemini:'Gemini', google:'Google Cloud', azure:'Azure', openai:'OpenAI' };
 const PROV_HINT = {
   eleven:'ကိုယ့်အသံ Clone, SRT, Stability ရတယ် — ElevenLabs key (sk_) လိုတယ်',
-  gemini:'Google AI Studio key (AIza) — အသံ ၃၀ ရှိတယ်, WAV ပဲ ထွက်မယ်',
-  google:'Google Cloud TTS key (AIza) — မြန်မာ Standard/Wavenet အသံတွေ, Speed တကယ် အလုပ် လုပ်တယ်',
+  gemini:'Google AI Studio key (AIza) — အသံ ၃၀, WAV ပဲ ထွက်မယ်, Model မှာ Pro က မြန်မာ ပိုမှန်',
+  google:'Google Cloud TTS key (AIza) — မြန်မာ အသံတွေထဲ အမှန်ဆုံး tier ကို ⭐ auto ရွေးပေးတယ်, Speed လည်း အလုပ် လုပ်တယ်',
   azure:'Azure Speech key + Region လိုတယ် — Thiha (ကျား) / Nilar (မ) မြန်မာ neural အသံ, Speed အလုပ် လုပ်တယ်',
   openai:'OpenAI key (sk-) — မြန်မာ အသံထွက် အာမခံ မရှိဘူး, စာကြောင်း တိုတို အရင် စမ်းပါ',
 };
@@ -352,6 +352,15 @@ function applyProvider(){
     const el = document.getElementById(id); if(el) el.style.display = isEl ? '' : 'none';
   }
   const row = document.getElementById('provVoiceRow'); if(row) row.style.display = isEl ? 'none' : '';
+  const mrow = document.getElementById('provModelRow');
+  if(mrow){
+    mrow.style.display = prov === 'gemini' ? '' : 'none';
+    if(prov === 'gemini'){
+      const ms = document.getElementById('provModel');
+      const savedM = localStorage.getItem('tts_gemini_model') || 'gemini-2.5-pro-preview-tts';
+      ms.innerHTML = `<option value="gemini-2.5-pro-preview-tts" ${savedM === 'gemini-2.5-pro-preview-tts' ? 'selected' : ''}>Pro — မြန်မာ အသံထွက် ပိုမှန် (အကြံပြု)</option><option value="gemini-2.5-flash-preview-tts" ${savedM === 'gemini-2.5-flash-preview-tts' ? 'selected' : ''}>Flash — မြန်, စျေး သက်သာ</option>`;
+    }
+  }
   const fs = document.getElementById('fmtSel');
   if(fs){
     for(const o of fs.options) if(o.value === 'wavsrt' || o.value === 'mp3srt') o.disabled = !isEl;
@@ -359,15 +368,22 @@ function applyProvider(){
   }
   if(!isEl) fillProvVoices(prov);
 }
+// Google voice tiers, best Burmese accuracy first: Chirp 3 HD > Studio > Neural2 > Wavenet > Standard.
+function gTier(name){ if(/Chirp3-HD/i.test(name)) return 5; if(/Studio/i.test(name)) return 4; if(/Neural2/i.test(name)) return 3; if(/Wavenet/i.test(name)) return 2; return 1; }
+function gTierLabel(name){ const t = gTier(name); return t === 5 ? 'Chirp 3 HD — အမှန်ဆုံး' : t === 4 ? 'Studio — အရမ်း မှန်' : t === 3 ? 'Neural2 — ပိုမှန်' : t === 2 ? 'Wavenet — မှန်' : 'Standard — ပုံမှန်'; }
 function fillProvVoices(prov, liveNames){
   const vs = document.getElementById('provVoice'); if(!vs) return;
-  const names = liveNames || PROV_VOICES[prov] || [];
+  let names = liveNames || PROV_VOICES[prov] || [];
+  if(prov === 'google' && liveNames) names = [...names].sort((a,b)=> gTier(b) - gTier(a) || a.localeCompare(b));
   const saved = localStorage.getItem('tts_pvoice_' + prov) || '';
-  vs.innerHTML = names.map(n => {
-    const label = prov === 'azure' ? (n.includes('Thiha') ? 'Thiha — ကျား (Male)' : 'Nilar — မ (Female)') : n;
+  vs.innerHTML = names.map((n, i) => {
+    let label = n;
+    if(prov === 'azure') label = n.includes('Thiha') ? 'Thiha — ကျား (Male)' : 'Nilar — မ (Female)';
+    if(prov === 'google') label = n + ' • ' + gTierLabel(n) + (liveNames && i === 0 ? ' ⭐ အကြံပြု' : '');
     return `<option value="${n}" ${n === saved ? 'selected' : ''}>${label}</option>`;
   }).join('');
-  if(saved && !names.includes(saved)) vs.selectedIndex = 0;
+  if(prov === 'google' && liveNames && !names.includes(saved)) vs.selectedIndex = 0; // auto-pick the most accurate tier
+  else if(saved && !names.includes(saved)) vs.selectedIndex = 0;
   // Google: replace the static list with the account's real my-MM voices.
   if(prov === 'google' && !liveNames){
     const key = window.Keys.google();
@@ -382,7 +398,8 @@ function escXml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').
 // One chunk from a non-ElevenLabs provider -> { kind:'mp3', bytes } or { kind:'pcm', bytes, rate }
 async function synthChunk(prov, key, text, voice, speed, wantWav){
   if(prov === 'gemini'){
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(key)}`, {
+    const model = localStorage.getItem('tts_gemini_model') || 'gemini-2.5-pro-preview-tts';
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
       method:'POST', headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify({ contents:[{ parts:[{ text }] }], generationConfig:{ responseModalities:['AUDIO'], speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName: voice } } } } })
     });
@@ -769,6 +786,8 @@ document.addEventListener('DOMContentLoaded', ()=>{
   if(ps) ps.addEventListener('change', ()=>{ localStorage.setItem('tts_provider', ps.value); applyProvider(); });
   const pv = document.getElementById('provVoice');
   if(pv) pv.addEventListener('change', ()=> localStorage.setItem('tts_pvoice_' + curProvider(), pv.value));
+  const pm = document.getElementById('provModel');
+  if(pm) pm.addEventListener('change', ()=> localStorage.setItem('tts_gemini_model', pm.value));
   applyProvider();
   const btn = document.getElementById('genBtn');
   if(btn) btn.addEventListener('click', generate);
