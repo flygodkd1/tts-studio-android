@@ -48,10 +48,29 @@ document.addEventListener('DOMContentLoaded', ()=>{
     ms.value = localStorage.getItem('tts_model') || 'eleven_v4';
     ms.addEventListener('change', ()=> localStorage.setItem('tts_model', ms.value));
   }
+  // Persist the script text, speed and output format across app restarts —
+  // leaving the app must not lose the work in progress.
+  const t = document.getElementById('text');
+  if(t){
+    t.value = localStorage.getItem('tts_text') || '';
+    let deb = null;
+    t.addEventListener('input', ()=>{ clearTimeout(deb); deb = setTimeout(()=> localStorage.setItem('tts_text', t.value), 400); });
+  }
+  const sp = document.getElementById('speed');
+  if(sp){
+    const sv = localStorage.getItem('tts_speed');
+    if(sv){ sp.value = sv; const lbl = document.getElementById('spv'); if(lbl) lbl.textContent = Number(sv).toFixed(2) + 'x'; }
+    sp.addEventListener('input', ()=> localStorage.setItem('tts_speed', sp.value));
+  }
+  const fs = document.getElementById('fmtSel');
+  if(fs){
+    const fv = localStorage.getItem('tts_fmt'); if(fv) fs.value = fv;
+    fs.addEventListener('change', ()=> localStorage.setItem('tts_fmt', fs.value));
+  }
 });
 
 // --- In-app update check via GitHub Releases (repo: flygodkd1/tts-studio-android) ---
-const APP_VERSION = '1.17.0';
+const APP_VERSION = '1.18.0';
 const UPDATE_REPO = 'flygodkd1/tts-studio-android';
 function verNewer(a, b){ // is a > b ? (x.y.z)
   const pa = a.split('.').map(Number), pb = b.split('.').map(Number);
