@@ -281,6 +281,7 @@ async function generate(){
   if(fmt === 'wavsrt'){ await generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player, format:'wav' }); return; }
   if(fmt === 'mp3srt'){ await generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player, format:'mp3' }); return; }
   btn.disabled = true; setStatus('⏳ Generate လုပ်နေတယ်… စောင့်ပါ');
+  if(window.AndroidGen) AndroidGen.start();
   try{
     const chunks = splitSentences(cleanScript(text));
     const blobs = [];
@@ -313,7 +314,7 @@ async function generate(){
     }
   }catch(e){
     setStatus('❌ ' + e.message, '#f87171');
-  }finally{ btn.disabled = false; }
+  }finally{ btn.disabled = false; if(window.AndroidGen) AndroidGen.stop(); }
 }
 // --- Anti-repeat formula -------------------------------------------------
 // Eleven v4 drifts and repeats when it must speak a long stretch in one go.
@@ -425,6 +426,7 @@ async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus,
   format = format || 'wav';
   const label = format === 'mp3' ? 'MP3 + SRT' : 'WAV + SRT';
   btn.disabled = true;
+  if(window.AndroidGen) AndroidGen.start();
   try{
     const chunks = splitSentences(cleanScript(text));
     const pcmParts = []; const mp3Parts = []; const allCues = []; let offset = 0; let rate = 44100;
@@ -477,7 +479,7 @@ async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus,
     saveHistory({ text, voiceName, srt });
   }catch(e){
     setStatus('❌ ' + e.message, '#f87171');
-  }finally{ btn.disabled = false; }
+  }finally{ btn.disabled = false; if(window.AndroidGen) AndroidGen.stop(); }
 }
 // --- Voice Clone training: ElevenLabs Instant Voice Cloning (POST /v1/voices/add) ---
 async function trainClone(){
@@ -493,6 +495,7 @@ async function trainClone(){
   const hasRec = recState.hasSample && window.AndroidRecorder;
   if(!hasRec && (!files || !files.length)){ setStatus('❌ အသံဖိုင် ရွေး သို့မဟုတ် Record အရင် လုပ်ပါ','#f87171'); return; }
   btn.disabled = true; setStatus(`⏳ Train နေတယ်… sample တင်နေတယ်၊ စောင့်ပါ`);
+  if(window.AndroidGen) AndroidGen.start();
   try{
     const fd = new FormData();
     fd.append('name', name);
@@ -523,7 +526,7 @@ async function trainClone(){
     setStatus(`✅ Train ပြီးပြီ! Voice ID: ${j.voice_id} — အပေါ်က Voice ID နေရာမှာ auto ထည့်ပြီးပြီ၊ Generate မှာ တန်း သုံးလို့ရပြီ`,'#4ade80');
   }catch(e){
     setStatus('❌ ' + e.message, '#f87171');
-  }finally{ btn.disabled = false; }
+  }finally{ btn.disabled = false; if(window.AndroidGen) AndroidGen.stop(); }
 }
 window.trainClone = trainClone;
 
