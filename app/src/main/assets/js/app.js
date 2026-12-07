@@ -96,7 +96,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
 });
 
 // --- In-app update check via GitHub Releases (repo: flygodkd1/tts-studio-android) ---
-const APP_VERSION = '1.25.0';
+const APP_VERSION = '1.26.0';
 const UPDATE_REPO = 'flygodkd1/tts-studio-android';
 function verNewer(a, b){ // is a > b ? (x.y.z)
   const pa = a.split('.').map(Number), pb = b.split('.').map(Number);
