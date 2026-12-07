@@ -18,12 +18,30 @@ async function testGemini(workerUrl, key){
   if(!r.ok) throw new Error(`Gemini ${r.status} — Key စစ်ကြည့်ပါ`);
   return r.json();
 }
+async function testGoogle(key){
+  if(!key) throw new Error('Google Key မထည့်ရသေးပါ');
+  const r = await fetch(`https://texttospeech.googleapis.com/v1/voices?languageCode=my-MM&key=${encodeURIComponent(key)}`);
+  if(!r.ok) throw new Error(`Google ${r.status} — Key မှား သို့မဟုတ် Cloud Text-to-Speech API enable မလုပ်ရသေး ဖြစ်နိုင်တယ်`);
+  return r.json();
+}
+async function testAzure(key, region){
+  if(!key) throw new Error('Azure Key မထည့်ရသေးပါ');
+  const r = await fetch(`https://${region || 'southeastasia'}.tts.speech.microsoft.com/cognitiveservices/voices/list`, { headers:{ 'Ocp-Apim-Subscription-Key': key } });
+  if(!r.ok) throw new Error(`Azure ${r.status} — Key သို့မဟုတ် Region မှား ဖြစ်နိုင်တယ်`);
+  return r.json();
+}
+async function testOpenAI(key){
+  if(!key) throw new Error('OpenAI Key မထည့်ရသေးပါ');
+  const r = await fetch('https://api.openai.com/v1/models', { headers:{ 'Authorization': 'Bearer ' + key } });
+  if(!r.ok) throw new Error(`OpenAI ${r.status} — Key စစ်ကြည့်ပါ`);
+  return r.json();
+}
 function downloadLog(text){
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));
   a.download=`tts-error-${Date.now()}.log`; a.click();
 }
-window.API = { testWorker, testEleven, testGemini, downloadLog };
+window.API = { testWorker, testEleven, testGemini, testGoogle, testAzure, testOpenAI, downloadLog };
 
 // --- Wire the Connect & Test buttons ---
 function wireTest(btnId, statusId, fn){
@@ -43,5 +61,8 @@ function wireTest(btnId, statusId, fn){
 document.addEventListener('DOMContentLoaded', ()=>{
   wireTest('test-eleven','st-eleven', ()=>testEleven(window.Keys.worker(), window.Keys.eleven()));
   wireTest('test-gemini','st-gemini', ()=>testGemini(window.Keys.worker(), window.Keys.gemini()));
+  wireTest('test-google','st-google', ()=>testGoogle(window.Keys.google()));
+  wireTest('test-azure','st-azure', ()=>testAzure(window.Keys.azure(), window.Keys.azureRegion()));
+  wireTest('test-openai','st-openai', ()=>testOpenAI(window.Keys.openai()));
   wireTest('test-worker','st-worker', ()=>testWorker(window.Keys.worker()));
 });
