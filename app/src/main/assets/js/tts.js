@@ -282,7 +282,7 @@ async function generate(){
   if(fmt === 'mp3srt'){ await generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player, format:'mp3' }); return; }
   btn.disabled = true; setStatus('⏳ Generate လုပ်နေတယ်… စောင့်ပါ');
   try{
-    const chunks = splitText(text);
+    const chunks = splitSentences(cleanScript(text));
     const blobs = [];
     for(let ci = 0; ci < chunks.length; ci++){
       if(chunks.length > 1) setStatus(`⏳ Generate လုပ်နေတယ်… အပိုင်း ${ci + 1}/${chunks.length}`);
@@ -315,10 +315,54 @@ async function generate(){
     setStatus('❌ ' + e.message, '#f87171');
   }finally{ btn.disabled = false; }
 }
+// --- Anti-repeat formula -------------------------------------------------
+// Eleven v4 drifts and repeats when it must speak a long stretch in one go.
+// The formula that keeps ANY stability setting clean:
+//  1) cleanScript: tidy the script and drop back-to-back duplicate sentences
+//     (a repeated line in the text is repeated in the audio, guaranteed).
+//  2) splitSentences: generate in tiny units of a few sentences (<=~300 chars).
+//     A repeat loop needs a long runway to develop; one short unit gives the
+//     model no room to loop, whatever stability the user picked.
+// Cost stays per character, so small units use no extra credits.
+function cleanScript(text){
+  let t = String(text).replace(/\r/g, '').replace(/[ \t]+/g, ' ');
+  t = t.replace(/([။၊])\1+/g, '$1');
+  t = t.replace(/\n{3,}/g, '\n\n');
+  const sents = t.match(/[^။\n]+[။\n]*/g) || [t];
+  const out = [];
+  for(const s of sents){
+    const k = s.trim();
+    if(k && out.length && k === out[out.length - 1].trim()) continue;
+    out.push(s);
+  }
+  return out.join('').trim();
+}
+function splitSentences(text, max = 300){
+  const sents = (String(text).match(/[^။\n]+[။\n]*/g) || [text]).map(s => s.trim()).filter(Boolean);
+  const parts = []; let cur = '';
+  const push = ()=>{ if(cur.trim()) parts.push(cur.trim()); cur = ''; };
+  for(const s of sents){
+    if(s.length > max){
+      push();
+      let r = s;
+      while(r.length > max){
+        let cut = r.lastIndexOf('၊', max);
+        if(cut < max * 0.4) cut = r.lastIndexOf(' ', max);
+        if(cut < max * 0.4) cut = max; else cut = cut + 1;
+        const piece = r.slice(0, cut).trim();
+        if(piece) parts.push(piece);
+        r = r.slice(cut).trim();
+      }
+      cur = r;
+      continue;
+    }
+    if(cur && (cur + ' ' + s).length > max) push();
+    cur = cur ? cur + ' ' + s : s;
+  }
+  push();
+  return parts;
+}
 // Split a long script into <=max-char chunks at sentence boundaries (ElevenLabs limit ~5,000/req).
-// Kept short on purpose: Eleven v4 starts repeating/stuttering on long inputs,
-// so ~1,800-char chunks keep the narration stable. Cost is per character, so
-// smaller chunks do not use extra credits.
 function splitText(text, max = 1800){
   const sents = text.match(/[^။\n]+[။\n]*/g) || [text];
   const parts = []; let cur = '';
@@ -382,7 +426,7 @@ async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus,
   const label = format === 'mp3' ? 'MP3 + SRT' : 'WAV + SRT';
   btn.disabled = true;
   try{
-    const chunks = splitText(text);
+    const chunks = splitSentences(cleanScript(text));
     const pcmParts = []; const mp3Parts = []; const allCues = []; let offset = 0; let rate = 44100;
     for(let ci = 0; ci < chunks.length; ci++){
       setStatus(`⏳ ${label} ထုတ်နေတယ်… အပိုင်း ${ci + 1}/${chunks.length}`);
