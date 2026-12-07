@@ -263,6 +263,7 @@ function modelBody(model){
   return { model_id:'eleven_multilingual_v2', voice_settings:{ stability:0.5, similarity_boost:0.85, style:0.0, use_speaker_boost:true } };
 }
 async function generate(){
+  if(curProvider() !== 'eleven'){ await providerGenerate(); return; }
   const status = document.getElementById('status');
   const player = document.getElementById('player');
   const btn = document.getElementById('genBtn');
@@ -316,6 +317,169 @@ async function generate(){
     setStatus('❌ ' + e.message, '#f87171');
   }finally{ btn.disabled = false; if(window.AndroidGen) AndroidGen.stop(); }
 }
+// --- Multi-provider TTS ---------------------------------------------------
+// Every provider has its OWN saved key (API page), so keys never overwrite
+// each other. Generate routes by the selected provider; ElevenLabs keeps the
+// clone/SRT/stability features, the others are plain TTS with their own voices.
+const PROV_VOICES = {
+  gemini: ['Kore','Puck','Charon','Zephyr','Fenrir','Leda','Orus','Aoede','Callirrhoe','Autonoe','Enceladus','Iapetus','Umbriel','Algieba','Despina','Erinome','Algenib','Rasalgethi','Laomedeia','Achernar','Alnilam','Schedar','Gacrux','Pulcherrima','Achird','Zubenelgenubi','Vindemiatrix','Sadachbia','Sadaltager','Sulafat'],
+  google: ['my-MM-Standard-A','my-MM-Standard-B','my-MM-Standard-C','my-MM-Standard-D','my-MM-Wavenet-A','my-MM-Wavenet-B','my-MM-Wavenet-C','my-MM-Wavenet-D'],
+  azure: ['my-MM-ThihaNeural','my-MM-NilarNeural'],
+  openai: ['alloy','ash','ballad','coral','echo','fable','nova','onyx','sage','shimmer','verse','marin','cedar'],
+};
+const PROV_LABEL = { eleven:'ElevenLabs', gemini:'Gemini', google:'Google Cloud', azure:'Azure', openai:'OpenAI' };
+const PROV_HINT = {
+  eleven:'ကိုယ့်အသံ Clone, SRT, Stability ရတယ် — ElevenLabs key (sk_) လိုတယ်',
+  gemini:'Google AI Studio key (AIza) — အသံ ၃၀ ရှိတယ်, WAV ပဲ ထွက်မယ်',
+  google:'Google Cloud TTS key (AIza) — မြန်မာ Standard/Wavenet အသံတွေ, Speed တကယ် အလုပ် လုပ်တယ်',
+  azure:'Azure Speech key + Region လိုတယ် — Thiha (ကျား) / Nilar (မ) မြန်မာ neural အသံ, Speed အလုပ် လုပ်တယ်',
+  openai:'OpenAI key (sk-) — မြန်မာ အသံထွက် အာမခံ မရှိဘူး, စာကြောင်း တိုတို အရင် စမ်းပါ',
+};
+function curProvider(){ return localStorage.getItem('tts_provider') || 'eleven'; }
+function provKey(prov){
+  if(prov === 'gemini') return window.Keys.gemini();
+  if(prov === 'google') return window.Keys.google();
+  if(prov === 'azure') return window.Keys.azure();
+  if(prov === 'openai') return window.Keys.openai();
+  return window.Keys.eleven();
+}
+function applyProvider(){
+  const prov = curProvider();
+  const sel = document.getElementById('provSel'); if(sel) sel.value = prov;
+  const hint = document.getElementById('provHint'); if(hint) hint.textContent = PROV_HINT[prov] || '';
+  const isEl = prov === 'eleven';
+  for(const id of ['elVoiceCard','elLibCard','elCloneCard','elModelBlock']){
+    const el = document.getElementById(id); if(el) el.style.display = isEl ? '' : 'none';
+  }
+  const row = document.getElementById('provVoiceRow'); if(row) row.style.display = isEl ? 'none' : '';
+  const fs = document.getElementById('fmtSel');
+  if(fs){
+    for(const o of fs.options) if(o.value === 'wavsrt' || o.value === 'mp3srt') o.disabled = !isEl;
+    if(!isEl && (fs.value === 'wavsrt' || fs.value === 'mp3srt')){ fs.value = 'mp3'; localStorage.setItem('tts_fmt', 'mp3'); }
+  }
+  if(!isEl) fillProvVoices(prov);
+}
+function fillProvVoices(prov, liveNames){
+  const vs = document.getElementById('provVoice'); if(!vs) return;
+  const names = liveNames || PROV_VOICES[prov] || [];
+  const saved = localStorage.getItem('tts_pvoice_' + prov) || '';
+  vs.innerHTML = names.map(n => {
+    const label = prov === 'azure' ? (n.includes('Thiha') ? 'Thiha — ကျား (Male)' : 'Nilar — မ (Female)') : n;
+    return `<option value="${n}" ${n === saved ? 'selected' : ''}>${label}</option>`;
+  }).join('');
+  if(saved && !names.includes(saved)) vs.selectedIndex = 0;
+  // Google: replace the static list with the account's real my-MM voices.
+  if(prov === 'google' && !liveNames){
+    const key = window.Keys.google();
+    if(key) fetch(`https://texttospeech.googleapis.com/v1/voices?languageCode=my-MM&key=${encodeURIComponent(key)}`)
+      .then(r => r.ok ? r.json() : null)
+      .then(j => { const ns = ((j && j.voices) || []).map(v => v.name).filter(Boolean); if(ns.length && curProvider() === 'google') fillProvVoices('google', ns); })
+      .catch(()=>{});
+  }
+}
+window.applyProvider = applyProvider;
+function escXml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;'); }
+// One chunk from a non-ElevenLabs provider -> { kind:'mp3', bytes } or { kind:'pcm', bytes, rate }
+async function synthChunk(prov, key, text, voice, speed, wantWav){
+  if(prov === 'gemini'){
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(key)}`, {
+      method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ contents:[{ parts:[{ text }] }], generationConfig:{ responseModalities:['AUDIO'], speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName: voice } } } } })
+    });
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error('Gemini ' + r.status + ' — ' + ((j.error && j.error.message) || 'Key စစ်ပါ'));
+    const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+    const hit = parts.find(p => p.inlineData && p.inlineData.data);
+    if(!hit) throw new Error('Gemini အသံ ပြန်မရဘူး — ထပ် စမ်းကြည့်ပါ');
+    return { kind:'pcm', bytes: b64ToBytes(hit.inlineData.data), rate: 24000 };
+  }
+  if(prov === 'google'){
+    const r = await fetch(`https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(key)}`, {
+      method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ input:{ text }, voice:{ languageCode:'my-MM', name: voice }, audioConfig:{ audioEncoding: wantWav ? 'LINEAR16' : 'MP3', speakingRate: Math.min(4, Math.max(0.25, speed)) } })
+    });
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok || !j.audioContent) throw new Error('Google ' + r.status + ' — ' + ((j.error && j.error.message) || 'Key / API enable စစ်ပါ'));
+    if(wantWav){ const dec = await decodeMp3ToPcm(j.audioContent); return { kind:'pcm', bytes: dec.pcm, rate: dec.rate }; }
+    return { kind:'mp3', bytes: b64ToBytes(j.audioContent) };
+  }
+  if(prov === 'azure'){
+    const region = window.Keys.azureRegion();
+    const pct = Math.round((speed - 1) * 100);
+    const ssml = `<speak version='1.0' xml:lang='my-MM'><voice name='${voice}'><prosody rate='${pct >= 0 ? '+' : ''}${pct}%'>${escXml(text)}</prosody></voice></speak>`;
+    const r = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+      method:'POST',
+      headers:{ 'Ocp-Apim-Subscription-Key': key, 'Content-Type':'application/ssml+xml', 'X-Microsoft-OutputFormat': wantWav ? 'raw-24khz-16bit-mono-pcm' : 'audio-24khz-48kbitrate-mono-mp3', 'User-Agent':'TTSStudio' },
+      body: ssml
+    });
+    if(!r.ok) throw new Error('Azure ' + r.status + ' — Key / Region စစ်ပါ');
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    return wantWav ? { kind:'pcm', bytes, rate: 24000 } : { kind:'mp3', bytes };
+  }
+  // openai
+  const r = await fetch('https://api.openai.com/v1/audio/speech', {
+    method:'POST', headers:{ 'Authorization':'Bearer ' + key, 'Content-Type':'application/json' },
+    body: JSON.stringify({ model:'gpt-4o-mini-tts', voice, input: text, response_format: wantWav ? 'pcm' : 'mp3', speed: Math.min(4, Math.max(0.25, speed)) })
+  });
+  if(!r.ok){ let m = 'OpenAI ' + r.status; try{ const j = await r.json(); m += ' — ' + ((j.error && j.error.message) || ''); }catch(e){} throw new Error(m); }
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  return wantWav ? { kind:'pcm', bytes, rate: 24000 } : { kind:'mp3', bytes };
+}
+async function providerGenerate(){
+  const status = document.getElementById('status');
+  const player = document.getElementById('player');
+  const btn = document.getElementById('genBtn');
+  const text = document.getElementById('text').value.trim();
+  const prov = curProvider();
+  const key = provKey(prov);
+  const setStatus = (t,c)=>{ status.textContent = t; status.style.color = c || '#a3a3a3'; };
+  if(!text){ setStatus('❌ စာ အရင် ရိုက်/တင်ပါ','#f87171'); return; }
+  if(!key){ setStatus(`❌ API page မှာ ${PROV_LABEL[prov]} Key အရင် ထည့်ပါ`,'#f87171'); go('api'); return; }
+  const voice = (document.getElementById('provVoice') || {}).value || (PROV_VOICES[prov] || [])[0] || '';
+  const speed = Number((document.getElementById('speed') || {}).value || 1);
+  const fmt = (document.getElementById('fmtSel') || {}).value || 'mp3';
+  const wantWav = fmt !== 'mp3' || prov === 'gemini';
+  btn.disabled = true; setStatus('⏳ Generate လုပ်နေတယ်… စောင့်ပါ');
+  if(window.AndroidGen) AndroidGen.start();
+  try{
+    const chunks = splitSentences(cleanScript(text));
+    const mp3Parts = []; const pcmParts = []; let pcmRate = 24000;
+    for(let ci = 0; ci < chunks.length; ci++){
+      if(chunks.length > 1) setStatus(`⏳ ${PROV_LABEL[prov]} ထုတ်နေတယ်… အပိုင်း ${ci + 1}/${chunks.length}`);
+      const out = await synthChunk(prov, key, chunks[ci], voice, speed, wantWav);
+      if(out.kind === 'mp3') mp3Parts.push(out.bytes); else { pcmParts.push(out.bytes); pcmRate = out.rate; }
+    }
+    let b64, fname, mime, bytes;
+    if(mp3Parts.length){
+      const total = mp3Parts.reduce((a,p)=>a + p.length, 0);
+      bytes = new Uint8Array(total); let pos = 0;
+      for(const p of mp3Parts){ bytes.set(p, pos); pos += p.length; }
+      b64 = bytesToB64(bytes); fname = 'tts-' + Date.now() + '.mp3'; mime = 'audio/mpeg';
+    } else {
+      const total = pcmParts.reduce((a,p)=>a + p.length, 0);
+      const pcm = new Uint8Array(total); let pos = 0;
+      for(const p of pcmParts){ pcm.set(p, pos); pos += p.length; }
+      b64 = pcmBytesToWavB64(pcm, pcmRate); bytes = b64ToBytes(b64);
+      fname = 'tts-' + Date.now() + '.wav'; mime = 'audio/wav';
+    }
+    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    player.src = url; player.style.display = 'block';
+    player.playbackRate = speed;
+    player.play().catch(()=>{});
+    showResult(b64, fname, mime, null);
+    autoSaveResult();
+    setStatus('✅ ပြီးပြီ — Downloads ထဲ auto-save လုပ်ထားတယ်','#4ade80');
+    if(bytes.length < 1800000){
+      const dataUrl = await new Promise(res => { const fr = new FileReader(); fr.onload = ()=>res(fr.result); fr.readAsDataURL(new Blob([bytes], { type: mime })); });
+      saveHistory({ text, voiceName: PROV_LABEL[prov] + ' • ' + voice, audio: dataUrl });
+    } else {
+      saveHistory({ text, voiceName: PROV_LABEL[prov] + ' • ' + voice });
+    }
+  }catch(e){
+    setStatus('❌ ' + e.message, '#f87171');
+  }finally{ btn.disabled = false; if(window.AndroidGen) AndroidGen.stop(); }
+}
+
 // --- Anti-repeat formula -------------------------------------------------
 // Eleven v4 drifts and repeats when it must speak a long stretch in one go.
 // The formula that keeps ANY stability setting clean:
@@ -601,6 +765,11 @@ function recPlayToggle(){
 }
 
 document.addEventListener('DOMContentLoaded', ()=>{
+  const ps = document.getElementById('provSel');
+  if(ps) ps.addEventListener('change', ()=>{ localStorage.setItem('tts_provider', ps.value); applyProvider(); });
+  const pv = document.getElementById('provVoice');
+  if(pv) pv.addEventListener('change', ()=> localStorage.setItem('tts_pvoice_' + curProvider(), pv.value));
+  applyProvider();
   const btn = document.getElementById('genBtn');
   if(btn) btn.addEventListener('click', generate);
   const cbtn = document.getElementById('cloneBtn');
