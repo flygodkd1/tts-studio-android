@@ -178,7 +178,7 @@ function fmtTs(sec){
   const p = (n,l)=>String(n).padStart(l,'0');
   return `${p(Math.floor(ms/3600000),2)}:${p(Math.floor(ms%3600000/60000),2)}:${p(Math.floor(ms%60000/1000),2)},${p(ms%1000,3)}`;
 }
-function buildSRT(al){
+function cuesFromAlignment(al){
   const chars = al.characters || [], st = al.character_start_times_seconds || [], en = al.character_end_times_seconds || [];
   const cues = []; let cur = '', curStart = null, lastEnd = 0;
   const flush = ()=>{ const t = cur.trim(); if(t && curStart !== null) cues.push({ start: curStart, end: Math.max(lastEnd, curStart + 0.3), text: t }); cur = ''; curStart = null; };
@@ -192,8 +192,9 @@ function buildSRT(al){
     else if(dur > 6 && c === ' ') flush();
   }
   flush();
-  return cues.map((c,i)=>`${i+1}\n${fmtTs(c.start)} --> ${fmtTs(c.end)}\n${c.text}\n`).join('\n');
+  return cues;
 }
+function buildSRT(al){ return srtFromCues(cuesFromAlignment(al)); }
 function pcmB64ToWavB64(pcmB64){
   const bin = atob(pcmB64); const pcm = new Uint8Array(bin.length);
   for(let i = 0; i < bin.length; i++) pcm[i] = bin.charCodeAt(i);
@@ -238,18 +239,24 @@ async function generate(){
   if(fmt === 'wavsrt'){ await generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player }); return; }
   btn.disabled = true; setStatus('⏳ Generate လုပ်နေတယ်… စောင့်ပါ');
   try{
-    const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
-      method:'POST',
-      headers:{ 'xi-api-key': key, 'Content-Type':'application/json', 'Accept':'audio/mpeg' },
-      body: JSON.stringify({ text, model_id:'eleven_multilingual_v2',
-        voice_settings:{ stability:0.5, similarity_boost:0.75, style:0.0, use_speaker_boost:true } })
-    });
-    if(!r.ok){
-      let msg = `ElevenLabs ${r.status}`;
-      try{ const j = await r.json(); msg += ' — ' + (j.detail?.message || j.detail || ''); }catch(e){}
-      throw new Error(msg);
+    const chunks = splitText(text);
+    const blobs = [];
+    for(let ci = 0; ci < chunks.length; ci++){
+      if(chunks.length > 1) setStatus(`⏳ Generate လုပ်နေတယ်… အပိုင်း ${ci + 1}/${chunks.length}`);
+      const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
+        method:'POST',
+        headers:{ 'xi-api-key': key, 'Content-Type':'application/json', 'Accept':'audio/mpeg' },
+        body: JSON.stringify({ text: chunks[ci], model_id:'eleven_multilingual_v2',
+          voice_settings:{ stability:0.5, similarity_boost:0.75, style:0.0, use_speaker_boost:true } })
+      });
+      if(!r.ok){
+        let msg = `ElevenLabs ${r.status}`;
+        try{ const j = await r.json(); msg += ' — ' + (j.detail?.message || j.detail || ''); }catch(e){}
+        throw new Error(msg);
+      }
+      blobs.push(await r.blob());
     }
-    const blob = await r.blob();
+    const blob = new Blob(blobs, { type:'audio/mpeg' });
     const url = URL.createObjectURL(blob);
     player.src = url; player.style.display='block';
     player.playbackRate = speed;
@@ -266,29 +273,77 @@ async function generate(){
     setStatus('❌ ' + e.message, '#f87171');
   }finally{ btn.disabled = false; }
 }
-// --- Generate WAV + SRT: ElevenLabs with-timestamps endpoint ---
+// Split a long script into <=max-char chunks at sentence boundaries (ElevenLabs limit ~5,000/req)
+function splitText(text, max = 4500){
+  const sents = text.match(/[^။\n]+[။\n]*/g) || [text];
+  const parts = []; let cur = '';
+  for(const s of sents){
+    if(cur && (cur + s).length > max){ parts.push(cur); cur = ''; }
+    if(s.length > max){
+      let r = s;
+      while(r.length > max){ let cut = r.lastIndexOf(' ', max); if(cut < max * 0.5) cut = max; parts.push(r.slice(0, cut)); r = r.slice(cut); }
+      cur = r;
+    } else cur += s;
+  }
+  if(cur.trim()) parts.push(cur);
+  return parts.map(x => x.trim()).filter(Boolean);
+}
+function b64ToBytes(b64){
+  const bin = atob(b64); const arr = new Uint8Array(bin.length);
+  for(let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return arr;
+}
+function bytesToB64(bytes){
+  let out = ''; const CH = 0x8000;
+  for(let i = 0; i < bytes.length; i += CH) out += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+  return btoa(out);
+}
+function pcmBytesToWavB64(pcm){
+  const wav = new Uint8Array(44 + pcm.length); const dv = new DataView(wav.buffer);
+  const wstr = (o,s)=>{ for(let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  wstr(0,'RIFF'); dv.setUint32(4, 36 + pcm.length, true); wstr(8,'WAVE'); wstr(12,'fmt ');
+  dv.setUint32(16,16,true); dv.setUint16(20,1,true); dv.setUint16(22,1,true);
+  dv.setUint32(24,44100,true); dv.setUint32(28,88200,true); dv.setUint16(32,2,true); dv.setUint16(34,16,true);
+  wstr(36,'data'); dv.setUint32(40, pcm.length, true); wav.set(pcm, 44);
+  return bytesToB64(wav);
+}
+function srtFromCues(cues){
+  return cues.map((c,i)=>`${i+1}\n${fmtTs(c.start)} --> ${fmtTs(c.end)}\n${c.text}\n`).join('\n');
+}
+// --- Generate WAV + SRT: ElevenLabs with-timestamps, auto-chunked for long scripts ---
 async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player }){
-  if(text.length > 4900){ setStatus('❌ စာ ရှည်လွန်းတယ် — တစ်ခါကို စာလုံး ၄,၉၀၀ အောက် ထားပါ (ခွဲပြီး ထုတ်ပါ)','#f87171'); return; }
-  btn.disabled = true; setStatus('⏳ WAV + SRT ထုတ်နေတယ်… စောင့်ပါ');
+  btn.disabled = true;
   try{
-    const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/with-timestamps?output_format=pcm_44100`, {
-      method:'POST',
-      headers:{ 'xi-api-key': key, 'Content-Type':'application/json', 'Accept':'application/json' },
-      body: JSON.stringify({ text, model_id:'eleven_multilingual_v2',
-        voice_settings:{ stability:0.5, similarity_boost:0.75, style:0.0, use_speaker_boost:true } })
-    });
-    const j = await r.json().catch(()=>({}));
-    if(!r.ok){
-      let msg = `ElevenLabs ${r.status}`;
-      if(j.detail) msg += ' — ' + (j.detail.message || j.detail.status || '');
-      throw new Error(msg);
+    const chunks = splitText(text);
+    const pcmParts = []; const allCues = []; let offset = 0;
+    for(let ci = 0; ci < chunks.length; ci++){
+      setStatus(`⏳ WAV + SRT ထုတ်နေတယ်… အပိုင်း ${ci + 1}/${chunks.length}`);
+      const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/with-timestamps?output_format=pcm_44100`, {
+        method:'POST',
+        headers:{ 'xi-api-key': key, 'Content-Type':'application/json', 'Accept':'application/json' },
+        body: JSON.stringify({ text: chunks[ci], model_id:'eleven_multilingual_v2',
+          voice_settings:{ stability:0.5, similarity_boost:0.75, style:0.0, use_speaker_boost:true } })
+      });
+      const j = await r.json().catch(()=>({}));
+      if(!r.ok){
+        let msg = `ElevenLabs ${r.status}`;
+        if(j.detail) msg += ' — ' + (j.detail.message || j.detail.status || '');
+        throw new Error(msg);
+      }
+      if(!j.audio_base64 || !j.alignment) throw new Error('timestamps ပြန်မရဘူး — ထပ် စမ်းကြည့်ပါ');
+      pcmParts.push(b64ToBytes(j.audio_base64));
+      const cues = cuesFromAlignment(j.alignment);
+      for(const c of cues) allCues.push({ start: c.start + offset, end: c.end + offset, text: c.text });
+      const en = j.alignment.character_end_times_seconds || [];
+      offset += (en.length ? en[en.length - 1] : 0);
     }
-    if(!j.audio_base64 || !j.alignment) throw new Error('timestamps ပြန်မရဘူး — ထပ် စမ်းကြည့်ပါ');
-    const wavB64 = pcmB64ToWavB64(j.audio_base64);
-    const srt = buildSRT(j.alignment);
-    const bin = atob(wavB64); const bytes = new Uint8Array(bin.length);
-    for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const url = URL.createObjectURL(new Blob([bytes], { type:'audio/wav' }));
+    const total = pcmParts.reduce((a,p)=>a + p.length, 0);
+    const pcm = new Uint8Array(total); let pos = 0;
+    for(const p of pcmParts){ pcm.set(p, pos); pos += p.length; }
+    const wavB64 = pcmBytesToWavB64(pcm);
+    const srt = srtFromCues(allCues);
+    const wavBytes = b64ToBytes(wavB64);
+    const url = URL.createObjectURL(new Blob([wavBytes], { type:'audio/wav' }));
     player.src = url; player.style.display = 'block';
     player.playbackRate = speed;
     player.play().catch(()=>{});
