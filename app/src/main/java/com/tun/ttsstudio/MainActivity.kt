@@ -43,7 +43,16 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
             loadWithOverviewMode = true
             useWideViewPort = true
-            cacheMode = WebSettings.LOAD_DEFAULT
+            cacheMode = WebSettings.LOAD_NO_CACHE
+        }
+        // After an APK update the WebView can keep serving the OLD app's JS from
+        // cache (the update banner then loops forever). Clear the cache once
+        // whenever the installed versionCode changes. localStorage is kept.
+        val prefs = getSharedPreferences("app_meta", MODE_PRIVATE)
+        val installedVc = try { packageManager.getPackageInfo(packageName, 0).longVersionCode.toInt() } catch (e: Exception) { -1 }
+        if (prefs.getInt("seen_version_code", -1) != installedVc) {
+            webView.clearCache(true)
+            prefs.edit().putInt("seen_version_code", installedVc).apply()
         }
         // Microphone permission (for in-app voice recording / clone samples)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
