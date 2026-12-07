@@ -91,6 +91,13 @@ class MainActivity : AppCompatActivity() {
         // Native bridge for in-app voice recording (clone samples)
         webView.addJavascriptInterface(RecorderBridge(this, webView), "AndroidRecorder")
         webView.addJavascriptInterface(SaveBridge(this), "AndroidSave")
+        webView.addJavascriptInterface(GenBridge(this), "AndroidGen")
+        // Notification permission (Android 13+) for the background-generate service
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2002)
+        }
         // Load local web app from assets — offline, no hosting needed
         // To use hosted version instead, replace with your Space / domain URL:
         // webView.loadUrl("https://your-tts-studio-url/")
@@ -154,6 +161,20 @@ class MainActivity : AppCompatActivity() {
 
 /** Records a voice-clone sample (.m4a, AAC 128 kbps) for the web UI via @JavascriptInterface. */
 // Saves generated files (WAV / MP3 / SRT) into the phone's Downloads folder.
+// Starts/stops the foreground service that keeps Generate alive in the background.
+class GenBridge(private val activity: Activity) {
+    @JavascriptInterface
+    fun start() {
+        try {
+            ContextCompat.startForegroundService(activity, Intent(activity, GenService::class.java))
+        } catch (e: Exception) { /* generation still works in the foreground */ }
+    }
+    @JavascriptInterface
+    fun stop() {
+        try { activity.stopService(Intent(activity, GenService::class.java)) } catch (e: Exception) { }
+    }
+}
+
 class SaveBridge(private val activity: Activity) {
     @JavascriptInterface
     fun saveBase64(name: String, mime: String, b64: String) {
