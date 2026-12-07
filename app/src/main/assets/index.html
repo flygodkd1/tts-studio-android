@@ -83,6 +83,8 @@
       <br/><br/><label>Output ပုံစံ</label>
       <div style="font-weight:700;margin:18px 0 8px;">Model</div>
       <select class="input" id="modelSel"><option value="eleven_v4">Eleven v4 — မြန်မာ အသံထွက် ပိုပီ (အကြံပြု)</option><option value="eleven_multilingual_v2">Multilingual v2 (ပုံမှန်)</option></select>
+      <div style="font-weight:700;margin:18px 0 8px;">အသံ ပုံစံ (Stability)</div>
+      <select class="input" id="stabSel"><option value="0.75">⚖️ အလယ်အလတ် — ပီပြီး active မျှတယ် (အကြံပြု)</option><option value="1.0">🔒 တည်ငြိမ် (Robust) — repeat အနည်းဆုံး, အသံ နည်းနည်း ပြား</option><option value="0.5">🎭 သဘာဝ (Natural) — အသံ အတက်အကျ များ, active အဖြစ် ဆုံး, repeat ရှိနိုင်</option></select>
       <select class="input" id="fmtSel"><option value="mp3">MP3 (ပုံမှန်)</option><option value="wavsrt">🎬 WAV + SRT — script ပေးရုံနဲ့ နှစ်မျိုး တန်း ထွက်</option><option value="mp3srt">🎬 MP3 + SRT — ဖိုင် သေးတယ် + SRT ပါတယ်</option></select>
       <br/><br/><button class="btn" id="genBtn"><i class="fa-solid fa-play"></i> Generate</button>
       <p id="status" style="color:#a3a3a3;font-size:13px"></p>
@@ -108,7 +110,7 @@
   <section class="page" id="page-settings"><h2>Settings</h2><div class="card">Default speed, voice, storage, clear history controls here.</div></section>
 
   <!-- About -->
-  <section class="page" id="page-about"><h2>About</h2><div class="card">TTS Studio v1.20.0<br/>ElevenLabs TTS • Voice Clone (file upload + in-app record) • History<br/><br/><button class="btn btn-gray" onclick="checkUpdate(true)">🔄 Update စစ်မယ်</button><p id="update-status" style="font-size:13px;color:#a3a3a3;margin:8px 0 0"></p></div></section>
+  <section class="page" id="page-about"><h2>About</h2><div class="card">TTS Studio v1.21.0<br/>ElevenLabs TTS • Voice Clone (file upload + in-app record) • History<br/><br/><button class="btn btn-gray" onclick="checkUpdate(true)">🔄 Update စစ်မယ်</button><p id="update-status" style="font-size:13px;color:#a3a3a3;margin:8px 0 0"></p></div></section>
 </main>
 
 <nav class="nav">
