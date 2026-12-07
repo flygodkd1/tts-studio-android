@@ -71,7 +71,19 @@ function useVoice(id){
   const nm = (getMyVoices().find(x => x.id === id) || {}).name || '';
   alert(`✅ "${nm}" အသံကို ရွေးထားပြီ — Generate မှာ ဒီ အသံနဲ့ ထုတ်မယ်`);
 }
-function delVoice(id){
+async function delVoice(id){
+  const alsoCloud = confirm('ElevenLabs account ထဲမှာပါ အပြီးတိုင် ဖျက်မလား?\n\nOK = နှစ်နေရာလုံး ဖျက် (slot လည်း လွတ်မယ်)\nCancel = app ထဲကပဲ ဖျက် (Sync ရင် ပြန် ပေါ်လာမယ်)');
+  if(alsoCloud){
+    const key = window.Keys.eleven();
+    if(!key){ alert('❌ ElevenLabs မှာ ဖျက်ဖို့ API Key လိုတယ် — app ထဲကပဲ ဖျက်လိုက်မယ်'); }
+    else {
+      try{
+        const r = await fetch(`https://api.elevenlabs.io/v1/voices/${id}`, { method:'DELETE', headers:{ 'xi-api-key': key } });
+        if(!r.ok) throw new Error('ElevenLabs ' + r.status);
+        alert('✅ ElevenLabs မှာပါ ဖျက်ပြီးပြီ');
+      }catch(e){ alert('❌ ElevenLabs မှာ ဖျက် မရဘူး: ' + e.message + '\n— app ထဲကတော့ ဖျက်လိုက်မယ်'); }
+    }
+  }
   setMyVoices(getMyVoices().filter(x => x.id !== id));
   if(localStorage.getItem('tts_custom_voice') === id){
     localStorage.removeItem('tts_custom_voice');
@@ -79,7 +91,24 @@ function delVoice(id){
     const sel = document.getElementById('myVoiceSel'); if(sel) sel.value = '';
   }
 }
-window.useVoice = useVoice; window.delVoice = delVoice;
+async function renameVoice(id){
+  const cur = (getMyVoices().find(x => x.id === id) || {}).name || '';
+  const nm = prompt('နာမည် အသစ် ရိုက်ပါ (ElevenLabs မှာပါ ပြောင်းပေးမယ်)', cur);
+  if(!nm || !nm.trim() || nm.trim() === cur) return;
+  const name = nm.trim();
+  const v = getMyVoices().map(x => x.id === id ? { ...x, name } : x);
+  setMyVoices(v);
+  const key = window.Keys.eleven();
+  if(key){
+    try{
+      const fd = new FormData(); fd.append('name', name);
+      const r = await fetch(`https://api.elevenlabs.io/v1/voices/${id}/edit`, { method:'POST', headers:{ 'xi-api-key': key }, body: fd });
+      if(!r.ok) throw new Error('ElevenLabs ' + r.status);
+      alert('✅ နာမည် ပြောင်းပြီးပြီ (app + ElevenLabs နှစ်ခုလုံး)');
+    }catch(e){ alert('App ထဲမှာ ပြောင်းပြီးပြီ — ElevenLabs ဘက် မပြောင်းရသေးဘူး: ' + e.message); }
+  }
+}
+window.useVoice = useVoice; window.delVoice = delVoice; window.renameVoice = renameVoice;
 function esc(s){ return String(s || '').replace(/</g,'&lt;').replace(/"/g,'&quot;'); }
 function renderVoiceLib(){
   const box = document.getElementById('voiceLib');
@@ -98,6 +127,7 @@ function renderVoiceLib(){
       <div style="font-size:11px;color:#a3a3a3;word-break:break-all">${esc(x.id)}</div>
       <div style="margin-top:8px">
         <button class="btn btn-gray" type="button" style="width:auto;padding:8px 14px" onclick="useVoice('${esc(x.id)}')">ဒီ အသံ သုံး</button>
+        <button class="btn btn-gray" type="button" style="width:auto;padding:8px 14px" onclick="renameVoice('${esc(x.id)}')">✏️ နာမည်ပြင်</button>
         <button class="btn btn-gray" type="button" style="width:auto;padding:8px 14px" onclick="delVoice('${esc(x.id)}')">ဖျက်</button>
       </div>
     </div>`).join('');
@@ -288,8 +318,11 @@ async function trainClone(){
     fd.append('name', name);
     fd.append('description', 'Cloned from TTS Studio app');
     if(hasRec){
-      const b64 = window.AndroidRecorder.getSampleBase64();
-      if(b64) fd.append('files', base64ToBlob(b64, 'audio/mp4'), 'recorded-sample.m4a');
+      const n = window.AndroidRecorder.getSampleCount ? window.AndroidRecorder.getSampleCount() : 1;
+      for(let i = 0; i < n; i++){
+        const b64 = window.AndroidRecorder.getSampleBase64At ? window.AndroidRecorder.getSampleBase64At(i) : window.AndroidRecorder.getSampleBase64();
+        if(b64) fd.append('files', base64ToBlob(b64, 'audio/mp4'), `recorded-sample-${i + 1}.m4a`);
+      }
     }
     if(files) for(const f of files) fd.append('files', f);
     const r = await fetch('https://api.elevenlabs.io/v1/voices/add', {
@@ -320,7 +353,21 @@ function base64ToBlob(b64, type){
   for(let i=0;i<bin.length;i++) arr[i] = bin.charCodeAt(i);
   return new Blob([arr], { type });
 }
-const recState = { recording:false, timer:null, hasSample:false, playing:false };
+const recState = { recording:false, timer:null, hasSample:false, playing:false, count:0, totalSec:0 };
+function refreshRecButtons(){
+  const clr = document.getElementById('recClearBtn');
+  if(clr) clr.style.display = recState.count > 0 ? '' : 'none';
+  const pl = document.getElementById('recPlayBtn');
+  if(pl && recState.count > 0) pl.style.display = '';
+}
+function clearRecs(){
+  if(window.AndroidRecorder) window.AndroidRecorder.clearSamples();
+  recState.count = 0; recState.totalSec = 0; recState.hasSample = false;
+  document.getElementById('recPlayBtn').style.display = 'none';
+  refreshRecButtons();
+  setRecStatus('🗑 Record တွေ ရှင်းပြီးပြီ — အစက ပြန် record လုပ်ပါ');
+}
+window.clearRecs = clearRecs;
 function setRecStatus(t,c){ const el=document.getElementById('rec-status'); if(el){ el.textContent=t; el.style.color=c||'#a3a3a3'; } }
 function recToggle(){
   if(!window.AndroidRecorder){ setRecStatus('❌ ဒီ version မှာ record မရဘူး — app update လုပ်ပါ','#f87171'); return; }
@@ -329,7 +376,7 @@ function recToggle(){
 }
 window.NativeRec = {
   onStarted(){
-    recState.recording = true; recState.hasSample = false;
+    recState.recording = true;
     document.getElementById('recBtn').textContent = '⏹ Stop';
     document.getElementById('recPlayBtn').style.display = 'none';
     const t0 = Date.now();
@@ -339,10 +386,10 @@ window.NativeRec = {
   },
   onStopped(sec){
     recState.recording = false; clearInterval(recState.timer);
-    recState.hasSample = true;
-    document.getElementById('recBtn').textContent = '🔴 Record ပြန်စတင်';
-    document.getElementById('recPlayBtn').style.display = '';
-    setRecStatus(`✅ ${sec} စက္ကန့် record ရပြီ — Train Clone နှိပ်ရင် ဒီ sample ကို သုံးမယ်`, '#4ade80');
+    recState.hasSample = true; recState.count++; recState.totalSec += sec;
+    document.getElementById('recBtn').textContent = '🔴 Record ထပ်စတင် (sample ထပ်စု)';
+    refreshRecButtons();
+    setRecStatus(`✅ Sample ${recState.count} ခု စုမိပြီ (စုစုပေါင်း ~${recState.totalSec} စက္ကန့်) — စာသား ပြောင်း record ရင် ထပ်ပေါင်းမယ်။ အကုန် စုံရင် Train Clone နှိပ်ပါ`, '#4ade80');
   },
   onError(msg){
     recState.recording = false; clearInterval(recState.timer);
@@ -367,7 +414,7 @@ function recPlayToggle(){
   if(!window.AndroidRecorder) return;
   const btn = document.getElementById('recPlayBtn');
   if(!recState.playing){ window.AndroidRecorder.playSample(); recState.playing = true; btn.textContent = '⏹ ရပ်'; }
-  else { window.AndroidRecorder.stopSample(); recState.playing = false; btn.textContent = '▶ Record ပြန် နားထောင်'; }
+  else { window.AndroidRecorder.stopSample(); recState.playing = false; btn.textContent = '▶ နောက်ဆုံး Record ပြန် နားထောင်'; }
 }
 
 document.addEventListener('DOMContentLoaded', ()=>{
@@ -379,6 +426,8 @@ document.addEventListener('DOMContentLoaded', ()=>{
   if(rbtn) rbtn.addEventListener('click', recToggle);
   const pbtn = document.getElementById('recPlayBtn');
   if(pbtn) pbtn.addEventListener('click', recPlayToggle);
+  const clrBtn = document.getElementById('recClearBtn');
+  if(clrBtn) clrBtn.addEventListener('click', clearRecs);
   const sbtn = document.getElementById('scriptBtn');
   if(sbtn) sbtn.addEventListener('click', nextScript);
   showScript();
