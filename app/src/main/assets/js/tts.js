@@ -298,14 +298,33 @@ function bytesToB64(bytes){
   for(let i = 0; i < bytes.length; i += CH) out += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
   return btoa(out);
 }
-function pcmBytesToWavB64(pcm){
+function pcmBytesToWavB64(pcm, rate){
+  rate = rate || 44100;
   const wav = new Uint8Array(44 + pcm.length); const dv = new DataView(wav.buffer);
   const wstr = (o,s)=>{ for(let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
   wstr(0,'RIFF'); dv.setUint32(4, 36 + pcm.length, true); wstr(8,'WAVE'); wstr(12,'fmt ');
   dv.setUint32(16,16,true); dv.setUint16(20,1,true); dv.setUint16(22,1,true);
-  dv.setUint32(24,44100,true); dv.setUint32(28,88200,true); dv.setUint16(32,2,true); dv.setUint16(34,16,true);
+  dv.setUint32(24,rate,true); dv.setUint32(28,rate * 2,true); dv.setUint16(32,2,true); dv.setUint16(34,16,true);
   wstr(36,'data'); dv.setUint32(40, pcm.length, true); wav.set(pcm, 44);
   return bytesToB64(wav);
+}
+// PCM output formats are Pro-tier only on ElevenLabs, so WAV mode requests MP3
+// and converts it to a real WAV on-device via WebAudio.
+let _actx = null;
+async function decodeMp3ToPcm(b64){
+  const bytes = b64ToBytes(b64);
+  if(!_actx) _actx = new (window.AudioContext || window.webkitAudioContext)();
+  if(_actx.state === 'suspended') await _actx.resume();
+  const buf = await _actx.decodeAudioData(bytes.buffer.slice(0));
+  const n = buf.length, ch = buf.numberOfChannels;
+  const chans = []; for(let c = 0; c < ch; c++) chans.push(buf.getChannelData(c));
+  const out = new Int16Array(n);
+  for(let i = 0; i < n; i++){
+    let v = 0; for(let c = 0; c < ch; c++) v += chans[c][i];
+    v = Math.max(-1, Math.min(1, v / ch));
+    out[i] = v * 0x7FFF;
+  }
+  return { pcm: new Uint8Array(out.buffer), rate: buf.sampleRate };
 }
 function srtFromCues(cues){
   return cues.map((c,i)=>`${i+1}\n${fmtTs(c.start)} --> ${fmtTs(c.end)}\n${c.text}\n`).join('\n');
@@ -315,10 +334,10 @@ async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus,
   btn.disabled = true;
   try{
     const chunks = splitText(text);
-    const pcmParts = []; const allCues = []; let offset = 0;
+    const pcmParts = []; const allCues = []; let offset = 0; let rate = 44100;
     for(let ci = 0; ci < chunks.length; ci++){
       setStatus(`⏳ WAV + SRT ထုတ်နေတယ်… အပိုင်း ${ci + 1}/${chunks.length}`);
-      const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/with-timestamps?output_format=pcm_44100`, {
+      const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/with-timestamps?output_format=mp3_44100_128`, {
         method:'POST',
         headers:{ 'xi-api-key': key, 'Content-Type':'application/json', 'Accept':'application/json' },
         body: JSON.stringify({ text: chunks[ci], model_id:'eleven_multilingual_v2',
@@ -331,7 +350,9 @@ async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus,
         throw new Error(msg);
       }
       if(!j.audio_base64 || !j.alignment) throw new Error('timestamps ပြန်မရဘူး — ထပ် စမ်းကြည့်ပါ');
-      pcmParts.push(b64ToBytes(j.audio_base64));
+      const dec = await decodeMp3ToPcm(j.audio_base64);
+      rate = dec.rate;
+      pcmParts.push(dec.pcm);
       const cues = cuesFromAlignment(j.alignment);
       for(const c of cues) allCues.push({ start: c.start + offset, end: c.end + offset, text: c.text });
       const en = j.alignment.character_end_times_seconds || [];
@@ -340,7 +361,7 @@ async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus,
     const total = pcmParts.reduce((a,p)=>a + p.length, 0);
     const pcm = new Uint8Array(total); let pos = 0;
     for(const p of pcmParts){ pcm.set(p, pos); pos += p.length; }
-    const wavB64 = pcmBytesToWavB64(pcm);
+    const wavB64 = pcmBytesToWavB64(pcm, rate);
     const srt = srtFromCues(allCues);
     const wavBytes = b64ToBytes(wavB64);
     const url = URL.createObjectURL(new Blob([wavBytes], { type:'audio/wav' }));
