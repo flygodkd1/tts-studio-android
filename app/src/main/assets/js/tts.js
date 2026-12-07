@@ -220,6 +220,15 @@ function showResult(audioB64, audioName, audioMime, srtText){
 }
 
 // --- Generate: direct ElevenLabs call (Key lives only on this phone) ---
+// Model choice: Eleven v4 officially supports Burmese ('my') — multilingual v2 does NOT,
+// which is why Burmese narration came out garbled on v2. v4 takes only stability + similarity.
+function ttsModel(){
+  return (document.getElementById('modelSel') || {}).value || localStorage.getItem('tts_model') || 'eleven_v4';
+}
+function modelBody(model){
+  if(model === 'eleven_v4') return { model_id:'eleven_v4', language_code:'my', voice_settings:{ stability:0.5, similarity_boost:0.85 } };
+  return { model_id:'eleven_multilingual_v2', voice_settings:{ stability:0.5, similarity_boost:0.85, style:0.0, use_speaker_boost:true } };
+}
 async function generate(){
   const status = document.getElementById('status');
   const player = document.getElementById('player');
@@ -236,7 +245,8 @@ async function generate(){
   if(!text){ setStatus('❌ စာ အရင် ရိုက်/တင်ပါ','#f87171'); return; }
   if(!key){ setStatus('❌ API page မှာ ElevenLabs Key အရင် ထည့်ပါ','#f87171'); go('api'); return; }
   const fmt = (document.getElementById('fmtSel') || {}).value || 'mp3';
-  if(fmt === 'wavsrt'){ await generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player }); return; }
+  if(fmt === 'wavsrt'){ await generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player, format:'wav' }); return; }
+  if(fmt === 'mp3srt'){ await generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player, format:'mp3' }); return; }
   btn.disabled = true; setStatus('⏳ Generate လုပ်နေတယ်… စောင့်ပါ');
   try{
     const chunks = splitText(text);
@@ -246,8 +256,7 @@ async function generate(){
       const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
         method:'POST',
         headers:{ 'xi-api-key': key, 'Content-Type':'application/json', 'Accept':'audio/mpeg' },
-        body: JSON.stringify({ text: chunks[ci], model_id:'eleven_multilingual_v2',
-          voice_settings:{ stability:0.5, similarity_boost:0.75, style:0.0, use_speaker_boost:true } })
+        body: JSON.stringify(Object.assign({ text: chunks[ci] }, modelBody(ttsModel())))
       });
       if(!r.ok){
         let msg = `ElevenLabs ${r.status}`;
@@ -329,19 +338,22 @@ async function decodeMp3ToPcm(b64){
 function srtFromCues(cues){
   return cues.map((c,i)=>`${i+1}\n${fmtTs(c.start)} --> ${fmtTs(c.end)}\n${c.text}\n`).join('\n');
 }
-// --- Generate WAV + SRT: ElevenLabs with-timestamps, auto-chunked for long scripts ---
-async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player }){
+// --- Generate audio + SRT: ElevenLabs with-timestamps, auto-chunked for long scripts ---
+// format 'wav': MP3 decoded on-device into a real WAV (PCM is Pro-tier only).
+// format 'mp3': MP3 chunks concatenated directly (small file, ~1MB/min) + SRT.
+async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player, format }){
+  format = format || 'wav';
+  const label = format === 'mp3' ? 'MP3 + SRT' : 'WAV + SRT';
   btn.disabled = true;
   try{
     const chunks = splitText(text);
-    const pcmParts = []; const allCues = []; let offset = 0; let rate = 44100;
+    const pcmParts = []; const mp3Parts = []; const allCues = []; let offset = 0; let rate = 44100;
     for(let ci = 0; ci < chunks.length; ci++){
-      setStatus(`⏳ WAV + SRT ထုတ်နေတယ်… အပိုင်း ${ci + 1}/${chunks.length}`);
+      setStatus(`⏳ ${label} ထုတ်နေတယ်… အပိုင်း ${ci + 1}/${chunks.length}`);
       const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/with-timestamps?output_format=mp3_44100_128`, {
         method:'POST',
         headers:{ 'xi-api-key': key, 'Content-Type':'application/json', 'Accept':'application/json' },
-        body: JSON.stringify({ text: chunks[ci], model_id:'eleven_multilingual_v2',
-          voice_settings:{ stability:0.5, similarity_boost:0.75, style:0.0, use_speaker_boost:true } })
+        body: JSON.stringify(Object.assign({ text: chunks[ci] }, modelBody(ttsModel())))
       });
       const j = await r.json().catch(()=>({}));
       if(!r.ok){
@@ -350,26 +362,37 @@ async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus,
         throw new Error(msg);
       }
       if(!j.audio_base64 || !j.alignment) throw new Error('timestamps ပြန်မရဘူး — ထပ် စမ်းကြည့်ပါ');
-      const dec = await decodeMp3ToPcm(j.audio_base64);
-      rate = dec.rate;
-      pcmParts.push(dec.pcm);
+      if(format === 'mp3'){ mp3Parts.push(b64ToBytes(j.audio_base64)); }
+      else {
+        const dec = await decodeMp3ToPcm(j.audio_base64);
+        rate = dec.rate;
+        pcmParts.push(dec.pcm);
+      }
       const cues = cuesFromAlignment(j.alignment);
       for(const c of cues) allCues.push({ start: c.start + offset, end: c.end + offset, text: c.text });
       const en = j.alignment.character_end_times_seconds || [];
       offset += (en.length ? en[en.length - 1] : 0);
     }
-    const total = pcmParts.reduce((a,p)=>a + p.length, 0);
-    const pcm = new Uint8Array(total); let pos = 0;
-    for(const p of pcmParts){ pcm.set(p, pos); pos += p.length; }
-    const wavB64 = pcmBytesToWavB64(pcm, rate);
     const srt = srtFromCues(allCues);
-    const wavBytes = b64ToBytes(wavB64);
-    const url = URL.createObjectURL(new Blob([wavBytes], { type:'audio/wav' }));
+    let b64, fname, mime, bytes;
+    if(format === 'mp3'){
+      const total = mp3Parts.reduce((a,p)=>a + p.length, 0);
+      bytes = new Uint8Array(total); let pos = 0;
+      for(const p of mp3Parts){ bytes.set(p, pos); pos += p.length; }
+      b64 = bytesToB64(bytes); fname = 'tts-' + Date.now() + '.mp3'; mime = 'audio/mpeg';
+    } else {
+      const total = pcmParts.reduce((a,p)=>a + p.length, 0);
+      const pcm = new Uint8Array(total); let pos = 0;
+      for(const p of pcmParts){ pcm.set(p, pos); pos += p.length; }
+      b64 = pcmBytesToWavB64(pcm, rate); bytes = b64ToBytes(b64);
+      fname = 'tts-' + Date.now() + '.wav'; mime = 'audio/wav';
+    }
+    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
     player.src = url; player.style.display = 'block';
     player.playbackRate = speed;
     player.play().catch(()=>{});
-    showResult(wavB64, 'tts-' + Date.now() + '.wav', 'audio/wav', srt);
-    setStatus('✅ ပြီးပြီ — WAV နဲ့ SRT နှစ်မျိုး လုံး အောက်မှာ သိမ်းလို့ ရပြီ','#4ade80');
+    showResult(b64, fname, mime, srt);
+    setStatus(`✅ ပြီးပြီ — ${label} နှစ်မျိုး လုံး အောက်မှာ သိမ်းလို့ ရပြီ`,'#4ade80');
     saveHistory({ text, voiceName, srt });
   }catch(e){
     setStatus('❌ ' + e.message, '#f87171');
