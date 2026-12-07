@@ -67,10 +67,15 @@ document.addEventListener('DOMContentLoaded', ()=>{
     const fv = localStorage.getItem('tts_fmt'); if(fv) fs.value = fv;
     fs.addEventListener('change', ()=> localStorage.setItem('tts_fmt', fs.value));
   }
+  const sb = document.getElementById('stabSel');
+  if(sb){
+    sb.value = localStorage.getItem('tts_stab') || '0.75';
+    sb.addEventListener('change', ()=> localStorage.setItem('tts_stab', sb.value));
+  }
 });
 
 // --- In-app update check via GitHub Releases (repo: flygodkd1/tts-studio-android) ---
-const APP_VERSION = '1.20.0';
+const APP_VERSION = '1.21.0';
 const UPDATE_REPO = 'flygodkd1/tts-studio-android';
 function verNewer(a, b){ // is a > b ? (x.y.z)
   const pa = a.split('.').map(Number), pb = b.split('.').map(Number);
