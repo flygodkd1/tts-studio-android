@@ -1,5 +1,5 @@
 // app.js — Router + API key persistence (localStorage, phone-only)
-// v1.26.0 release-consistency rebuild
+// v1.27.0 release-consistency rebuild
 const pages = document.querySelectorAll('.page');
 const navBtns = document.querySelectorAll('[data-nav]');
 function go(id){
