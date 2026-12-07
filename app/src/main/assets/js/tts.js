@@ -39,7 +39,21 @@ window.TTS = { parseSRT, loadFile, saveHistory, renderHistory };
 
 // --- Save files into the phone's Downloads via the native bridge ---
 function utf8B64(s){ return btoa(unescape(encodeURIComponent(s))); }
-function saveViaBridge(name, mime, b64){
+async function saveViaBridge(name, mime, b64){
+  // Chunked save: a single giant base64 string silently fails across the JS
+  // bridge for big audio files, so stream it in 256 KB pieces instead.
+  if(window.AndroidSave && AndroidSave.saveStart){
+    try{
+      if(!AndroidSave.saveStart(name, mime)) throw new Error('start');
+      const CH = 262144;
+      for(let i = 0; i < b64.length; i += CH){
+        if(!AndroidSave.saveChunk(b64.substr(i, CH))){ AndroidSave.saveCancel(); throw new Error('chunk'); }
+        if(b64.length > CH) await new Promise(r => setTimeout(r, 0));
+      }
+      AndroidSave.saveFinish();
+      return true;
+    }catch(e){ /* fall through to the one-shot path */ }
+  }
   if(window.AndroidSave){ window.AndroidSave.saveBase64(name, mime, b64); return true; }
   const a = document.createElement('a');
   a.href = 'data:' + mime + ';base64,' + b64; a.download = name; a.click();
