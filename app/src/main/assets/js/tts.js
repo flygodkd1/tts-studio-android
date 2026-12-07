@@ -253,8 +253,13 @@ function autoSaveResult(){
 function ttsModel(){
   return (document.getElementById('modelSel') || {}).value || localStorage.getItem('tts_model') || 'eleven_v4';
 }
+function ttsStability(){
+  const el = document.getElementById('stabSel');
+  const v = parseFloat((el && el.value) || localStorage.getItem('tts_stab') || '0.75');
+  return isNaN(v) ? 0.75 : v;
+}
 function modelBody(model){
-  if(model === 'eleven_v4') return { model_id:'eleven_v4', language_code:'my', voice_settings:{ stability:1.0, similarity_boost:0.85 } };
+  if(model === 'eleven_v4') return { model_id:'eleven_v4', language_code:'my', voice_settings:{ stability: ttsStability(), similarity_boost:0.85 } };
   return { model_id:'eleven_multilingual_v2', voice_settings:{ stability:0.5, similarity_boost:0.85, style:0.0, use_speaker_boost:true } };
 }
 async function generate(){
