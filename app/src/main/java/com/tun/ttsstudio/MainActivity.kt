@@ -3,6 +3,10 @@ package com.tun.ttsstudio
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -26,8 +30,6 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
@@ -88,15 +90,18 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
         }
-        // APK update downloads: hand them to the browser so the file actually downloads
+        // APK update downloads go through Android DownloadManager (v1.30.0):
+        // system-managed, survives backgrounding, progress in notification.
         webView.setDownloadListener { url, _, _, _, _ ->
-            if (url.contains("tts-studio.apk")) downloadAndInstall(url)
+            if (url.contains("tts-studio.apk")) startUpdateDownload(url, "", 0L)
             else try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e: Exception) { /* no browser */ }
         }
+        registerUpdateReceiver()
         // Native bridge for in-app voice recording (clone samples)
         webView.addJavascriptInterface(RecorderBridge(this, webView), "AndroidRecorder")
         webView.addJavascriptInterface(SaveBridge(this), "AndroidSave")
         webView.addJavascriptInterface(GenBridge(this), "AndroidGen")
+        webView.addJavascriptInterface(UpdateBridge(this), "AndroidUpdate")
         // Notification permission (Android 13+) for the background-generate service
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -115,35 +120,174 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    // In-app update: download the release APK inside the app, then hand it
-    // straight to the system installer — no browser detour.
-    private fun downloadAndInstall(url: String) {
-        android.widget.Toast.makeText(this, "⬇ Update download ဆွဲနေတယ်…", android.widget.Toast.LENGTH_SHORT).show()
-        Thread {
-            try {
-                val conn = URL(url).openConnection() as HttpURLConnection
-                conn.instanceFollowRedirects = true
-                conn.connectTimeout = 20000; conn.readTimeout = 60000
-                val outFile = File(cacheDir, "tts-studio.apk")
-                conn.inputStream.use { input -> outFile.outputStream().use { input.copyTo(it) } }
-                runOnUiThread {
-                    try {
-                        val uri = FileProvider.getUriForFile(this, "com.tun.ttsstudio.fileprovider", outFile)
-                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(uri, "application/vnd.android.package-archive")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        startActivity(intent)
-                    } catch (e: Exception) {
-                        android.widget.Toast.makeText(this, "❌ Installer ဖွင့်မရဘူး: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    android.widget.Toast.makeText(this, "❌ Download မအောင်မြင်ဘူး: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
+    // --- In-app update via Android DownloadManager (v1.30.0) ---
+    // The old raw-thread download had no progress, no
+    // duplicate-tap guard, no HTTP status check, and died silently when the
+    // app was backgrounded — Fly saw only a short toast and nothing else.
+    // DownloadManager is system-managed: it keeps going in the background,
+    // shows progress in the notification shade, and we poll its state from
+    // JS to show %/MB in the banner. Completion opens the installer.
+    private var updateReceiver: BroadcastReceiver? = null
+
+    private fun updatePrefs() = getSharedPreferences("update_state", MODE_PRIVATE)
+
+    private fun updateFile(version: String): File {
+        val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+        val name = if (version.isNotEmpty()) "tts-studio-v$version.apk" else "tts-studio.apk"
+        return File(dir, name)
+    }
+
+    private fun registerUpdateReceiver() {
+        if (updateReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+                if (id < 0 || id != updatePrefs().getLong("dl_id", -1L)) return
+                val state = queryUpdateState()
+                if (state.optString("status") == "done") {
+                    toastLong("✅ Update download ပြီးပြီ — Installer ဖွင့်နေတယ်")
+                    openUpdateInstaller(force = false)
+                } else if (state.optString("status") == "failed") {
+                    toastLong("❌ Update download မအောင်မြင်ဘူး — app ထဲက ပြန်နှိပ်ပါ၊ ဒါမှမဟုတ် Browser နဲ့ download လုပ်ပါ")
                 }
             }
-        }.start()
+        }
+        updateReceiver = receiver
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE))
+            }
+        } catch (e: Exception) { /* JS polling still handles completion */ }
+    }
+
+    fun startUpdateDownload(url: String, version: String, sizeBytes: Long): JSONObject {
+        val prefs = updatePrefs()
+        // Already downloading this version: don't enqueue a duplicate.
+        val existing = queryUpdateState()
+        val existingStatus = existing.optString("status")
+        if ((existingStatus == "downloading" || existingStatus == "pending" || existingStatus == "paused") &&
+            (version.isEmpty() || existing.optString("version") == version)) {
+            return existing
+        }
+        val file = updateFile(version)
+        // Already downloaded this exact version: install, don't re-download.
+        if (file.exists() && file.length() > 1_000_000L &&
+            (sizeBytes <= 0L || file.length() == sizeBytes) &&
+            prefs.getString("dl_version", "") == version && version.isNotEmpty()) {
+            prefs.edit().putBoolean("dl_prompted", false).apply()
+            openUpdateInstaller(force = true)
+            return queryUpdateState().put("status", "done")
+        }
+        try {
+            val dm = getSystemService(DownloadManager::class.java)
+            // Clear any previous failed/partial download of ours.
+            val oldId = prefs.getLong("dl_id", -1L)
+            if (oldId >= 0) try { dm.remove(oldId) } catch (e: Exception) { }
+            if (file.exists()) try { file.delete() } catch (e: Exception) { }
+            val request = DownloadManager.Request(Uri.parse(url))
+                .setTitle("TTS Studio update" + if (version.isNotEmpty()) " v$version" else "")
+                .setDescription("Update download လုပ်နေတယ်…")
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(true)
+                .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, file.name)
+            val id = dm.enqueue(request)
+            prefs.edit()
+                .putLong("dl_id", id)
+                .putString("dl_version", version)
+                .putString("dl_url", url)
+                .putLong("dl_size", sizeBytes)
+                .putBoolean("dl_prompted", false)
+                .apply()
+            toastLong("⬇ Update download စပြီ — notification မှာလည်း progress ကြည့်လို့ရတယ်")
+        } catch (e: Exception) {
+            return JSONObject()
+                .put("status", "failed")
+                .put("version", version)
+                .put("error", e.message ?: "download စမရဘူး")
+        }
+        return queryUpdateState()
+    }
+
+    fun queryUpdateState(): JSONObject {
+        val prefs = updatePrefs()
+        val version = prefs.getString("dl_version", "") ?: ""
+        val sizeBytes = prefs.getLong("dl_size", 0L)
+        val out = JSONObject()
+            .put("version", version)
+            .put("downloaded", 0L)
+            .put("total", sizeBytes)
+            .put("percent", 0)
+            .put("prompted", prefs.getBoolean("dl_prompted", false))
+        val id = prefs.getLong("dl_id", -1L)
+        if (id < 0) return out.put("status", "idle")
+        return try {
+            val dm = getSystemService(DownloadManager::class.java)
+            dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
+                if (!c.moveToFirst()) return out.put("status", "idle")
+                val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                val downloaded = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                var total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                if (total <= 0) total = sizeBytes
+                out.put("downloaded", downloaded).put("total", total)
+                out.put("percent", if (total > 0) (downloaded * 100 / total).toInt() else 0)
+                when (status) {
+                    DownloadManager.STATUS_SUCCESSFUL -> {
+                        val file = updateFile(version)
+                        if (file.exists() && file.length() > 1_000_000L &&
+                            (sizeBytes <= 0L || file.length() == sizeBytes)) {
+                            out.put("status", "done").put("percent", 100)
+                        } else {
+                            out.put("status", "failed")
+                                .put("error", "Download ပြီးပေမဲ့ ဖိုင် မပြည့်စုံဘူး — ပြန် download လုပ်ပါ")
+                        }
+                    }
+                    DownloadManager.STATUS_FAILED -> out.put("status", "failed")
+                        .put("reason", c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)))
+                    DownloadManager.STATUS_PAUSED -> out.put("status", "paused")
+                    DownloadManager.STATUS_PENDING -> out.put("status", "pending")
+                    else -> out.put("status", "downloading")
+                }
+                out
+            }
+        } catch (e: Exception) {
+            out.put("status", "failed").put("error", e.message ?: "state စစ်မရဘူး")
+        }
+    }
+
+    fun openUpdateInstaller(force: Boolean): Boolean {
+        val prefs = updatePrefs()
+        if (!force && prefs.getBoolean("dl_prompted", false)) return false
+        val version = prefs.getString("dl_version", "") ?: ""
+        val file = updateFile(version)
+        if (!file.exists() || file.length() <= 1_000_000L) return false
+        return try {
+            val uri = FileProvider.getUriForFile(this, "com.tun.ttsstudio.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            prefs.edit().putBoolean("dl_prompted", true).apply()
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            toastLong("❌ Installer ဖွင့်မရဘူး: ${e.message} — Browser နဲ့ download လုပ်ကြည့်ပါ")
+            false
+        }
+    }
+
+    private fun toastLong(t: String) {
+        runOnUiThread { android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_LONG).show() }
+    }
+
+    override fun onDestroy() {
+        try { updateReceiver?.let { unregisterReceiver(it) } } catch (e: Exception) { }
+        updateReceiver = null
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -172,6 +316,29 @@ class MainActivity : AppCompatActivity() {
 }
 
 /** Records a voice-clone sample (.m4a, AAC 128 kbps) for the web UI via @JavascriptInterface. */
+
+/** In-app updater bridge (v1.30.0): JS starts/polls the DownloadManager
+ *  update download; native owns enqueue, state query and installer launch. */
+class UpdateBridge(private val activity: MainActivity) {
+    @JavascriptInterface
+    fun startDownload(url: String, version: String, sizeBytes: Long): String =
+        activity.startUpdateDownload(url, version, sizeBytes).toString()
+
+    @JavascriptInterface
+    fun getState(): String = activity.queryUpdateState().toString()
+
+    @JavascriptInterface
+    fun install(): Boolean = activity.openUpdateInstaller(force = true)
+
+    @JavascriptInterface
+    fun openUrl(url: String) {
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) { /* no browser */ }
+    }
+}
+
 // Saves generated files (WAV / MP3 / SRT) into the phone's Downloads folder.
 // Starts/stops the foreground service that keeps Generate alive in the background.
 class GenBridge(private val activity: Activity) {
