@@ -322,7 +322,7 @@ async function generate(){
 // each other. Generate routes by the selected provider; ElevenLabs keeps the
 // clone/SRT/stability features, the others are plain TTS with their own voices.
 const PROV_VOICES = {
-  gemini: ['Kore','Puck','Charon','Zephyr','Fenrir','Leda','Orus','Aoede','Callirrhoe','Autonoe','Enceladus','Iapetus','Umbriel','Algieba','Despina','Erinome','Algenib','Rasalgethi','Laomedeia','Achernar','Alnilam','Schedar','Gacrux','Pulcherrima','Achird','Zubenelgenubi','Vindemiatrix','Sadachbia','Sadaltager','Sulafat'],
+  gemini: ['Charon','Kore','Puck','Zephyr','Fenrir','Leda','Orus','Aoede','Callirrhoe','Autonoe','Enceladus','Iapetus','Umbriel','Algieba','Despina','Erinome','Algenib','Rasalgethi','Laomedeia','Achernar','Alnilam','Schedar','Gacrux','Pulcherrima','Achird','Zubenelgenubi','Vindemiatrix','Sadachbia','Sadaltager','Sulafat'],
   google: ['my-MM-Standard-A','my-MM-Standard-B','my-MM-Standard-C','my-MM-Standard-D','my-MM-Wavenet-A','my-MM-Wavenet-B','my-MM-Wavenet-C','my-MM-Wavenet-D'],
   azure: ['my-MM-ThihaNeural','my-MM-NilarNeural'],
   openai: ['alloy','ash','ballad','coral','echo','fable','nova','onyx','sage','shimmer','verse','marin','cedar'],
@@ -330,11 +330,27 @@ const PROV_VOICES = {
 const PROV_LABEL = { eleven:'ElevenLabs', gemini:'Gemini', google:'Google Cloud', azure:'Azure', openai:'OpenAI' };
 const PROV_HINT = {
   eleven:'ကိုယ့်အသံ Clone, SRT, Stability ရတယ် — ElevenLabs key (sk_) လိုတယ်',
-  gemini:'Google AI Studio key (AIza) — အသံ ၃၀, WAV ပဲ ထွက်မယ်, Model မှာ Pro က မြန်မာ ပိုမှန်',
+  gemini:'Google AI Studio key (AIza) — အသံ ၃၀, WAV ပဲ ထွက်မယ်။ Free က Flash ပဲ ရတယ် (တစ်နေ့ request ၁၀ ခုလောက်), Pro က Billing ချိတ်မှ ရမယ်',
   google:'Google Cloud TTS key (AIza) — မြန်မာ အသံတွေထဲ အမှန်ဆုံး tier ကို ⭐ auto ရွေးပေးတယ်, Speed လည်း အလုပ် လုပ်တယ်',
   azure:'Azure Speech key + Region လိုတယ် — Thiha (ကျား) / Nilar (မ) မြန်မာ neural အသံ, Speed အလုပ် လုပ်တယ်',
   openai:'OpenAI key (sk-) — မြန်မာ အသံထွက် အာမခံ မရှိဘူး, စာကြောင်း တိုတို အရင် စမ်းပါ',
 };
+const GEMINI_FLASH = 'gemini-2.5-flash-preview-tts';
+const GEMINI_PRO = 'gemini-2.5-pro-preview-tts';
+const GEMINI_CHUNK_MAX = 3900; // ~4 minutes of Burmese per request (free quota is per-request)
+const GEMINI_MIN_INTERVAL_MS = 21000; // free tier ~3 requests/minute
+// v1.28 one-time migration: existing installs may have Pro (no free tier,
+// limit: 0) and Kore saved. Switch them to Flash + Charon once, without
+// touching API keys, history or any other setting. Later user choices persist.
+function migrateGeminiDefaultsV128(){
+  try{
+    if(localStorage.getItem('tts_mig_v128_flash_charon')) return;
+    localStorage.setItem('tts_gemini_model', GEMINI_FLASH);
+    localStorage.setItem('tts_pvoice_gemini', 'Charon');
+    localStorage.setItem('tts_mig_v128_flash_charon', '1');
+  }catch(e){}
+}
+migrateGeminiDefaultsV128();
 function curProvider(){ return localStorage.getItem('tts_provider') || 'eleven'; }
 function provKey(prov){
   if(prov === 'gemini') return window.Keys.gemini();
@@ -357,8 +373,8 @@ function applyProvider(){
     mrow.style.display = prov === 'gemini' ? '' : 'none';
     if(prov === 'gemini'){
       const ms = document.getElementById('provModel');
-      const savedM = localStorage.getItem('tts_gemini_model') || 'gemini-2.5-pro-preview-tts';
-      ms.innerHTML = `<option value="gemini-2.5-pro-preview-tts" ${savedM === 'gemini-2.5-pro-preview-tts' ? 'selected' : ''}>Pro — မြန်မာ အသံထွက် ပိုမှန် (အကြံပြု)</option><option value="gemini-2.5-flash-preview-tts" ${savedM === 'gemini-2.5-flash-preview-tts' ? 'selected' : ''}>Flash — မြန်, စျေး သက်သာ</option>`;
+      const savedM = localStorage.getItem('tts_gemini_model') || GEMINI_FLASH;
+      ms.innerHTML = `<option value="${GEMINI_FLASH}" ${savedM === GEMINI_FLASH ? 'selected' : ''}>Flash — Free ရတယ် (အကြံပြု)</option><option value="${GEMINI_PRO}" ${savedM === GEMINI_PRO ? 'selected' : ''}>Pro — Billing ချိတ်ထားမှ ရမယ် (Free မရ)</option>`;
     }
   }
   const nrow = document.getElementById('provNatRow');
@@ -369,8 +385,9 @@ function applyProvider(){
   }
   const fs = document.getElementById('fmtSel');
   if(fs){
-    for(const o of fs.options) if(o.value === 'wavsrt' || o.value === 'mp3srt') o.disabled = !isEl;
-    if(!isEl && (fs.value === 'wavsrt' || fs.value === 'mp3srt')){ fs.value = 'mp3'; localStorage.setItem('tts_fmt', 'mp3'); }
+    const srtOk = isEl || prov === 'gemini';
+    for(const o of fs.options) if(o.value === 'wavsrt' || o.value === 'mp3srt') o.disabled = !srtOk;
+    if(!srtOk && (fs.value === 'wavsrt' || fs.value === 'mp3srt')){ fs.value = 'mp3'; localStorage.setItem('tts_fmt', 'mp3'); }
   }
   if(!isEl) fillProvVoices(prov);
 }
@@ -385,10 +402,15 @@ function fillProvVoices(prov, liveNames){
   vs.innerHTML = names.map((n, i) => {
     let label = n;
     if(prov === 'azure') label = n.includes('Thiha') ? 'Thiha — ကျား (Male)' : 'Nilar — မ (Female)';
+    if(prov === 'gemini' && n === 'Charon') label = 'Charon — ကျား၊ တည်ငြိမ် ရှင်းပြ (Tech review အကြံပြု)';
+    if(prov === 'gemini' && n === 'Alnilam') label = 'Alnilam — ကျား၊ ပြတ်သား အလေးအနက်';
+    if(prov === 'gemini' && n === 'Achird') label = 'Achird — ကျား၊ ရင်းနှီး စကားပြောပုံစံ';
+    if(prov === 'gemini' && n === 'Kore') label = 'Kore — မ၊ ပြတ်သား';
     if(prov === 'google') label = n + ' • ' + gTierLabel(n) + (liveNames && i === 0 ? ' ⭐ အကြံပြု' : '');
     return `<option value="${n}" ${n === saved ? 'selected' : ''}>${label}</option>`;
   }).join('');
   if(prov === 'google' && liveNames && !names.includes(saved)) vs.selectedIndex = 0; // auto-pick the most accurate tier
+  else if(prov === 'gemini' && !saved) vs.value = 'Charon'; // default voice for tech review
   else if(saved && !names.includes(saved)) vs.selectedIndex = 0;
   // Google: replace the static list with the account's real my-MM voices.
   if(prov === 'google' && !liveNames){
@@ -412,17 +434,47 @@ function googleSsml(text){
   const esc = escXml(text).replace(/။/g, '။<break time="320ms"/>').replace(/၊/g, '၊<break time="140ms"/>');
   return `<speak>${esc}</speak>`;
 }
+// Burmese 429 explanations — never dump the huge raw English quota error.
+function gemini429Message(model, raw){
+  const m = String(raw || '');
+  if(model === GEMINI_PRO || /limit:\s*0\b/.test(m))
+    return 'Gemini Pro က Free မရဘူး — Model ကို Flash ပြောင်းသုံးပါ (Pro က Billing ချိတ်ထားမှ ရမယ်)';
+  if(/per\s*day|PerDay|daily/i.test(m))
+    return 'Gemini Free တစ်နေ့စာ limit ကုန်ပြီ — နေ့လယ် ၂:၃၀ ဝန်းကျင် reset ဖြစ်မှ ပြန်ရမယ်';
+  if(/per\s*minute|PerMinute/i.test(m))
+    return 'Gemini ခဏ limit ပြည့်နေတယ် — ၁ မိနစ်လောက် စောင့်ပြီး ပြန် Generate လုပ်ပါ';
+  return 'Gemini Free limit ကုန်ပြီ — ခဏစောင့်ပါ၊ မရရင် နေ့လယ် ၂:၃၀ ဝန်းကျင် reset ဖြစ်မှ ပြန်ရမယ်';
+}
+// Sentence-level SRT cues inside one large Gemini chunk, timed in proportion
+// to each sentence's length within the chunk's actual audio duration.
+function proportionalCues(text, offset, duration){
+  const sents = splitSentences(cleanScript(text), 80);
+  if(!sents.length || !(duration > 0)) return [];
+  const weights = sents.map(x => Math.max(1, x.replace(/\s/g, '').length));
+  const total = weights.reduce((a, b) => a + b, 0);
+  const cues = []; let t = offset;
+  for(let i = 0; i < sents.length; i++){
+    const end = (i === sents.length - 1) ? offset + duration : t + duration * weights[i] / total;
+    cues.push({ start: t, end: Math.max(end, t + 0.3), text: sents[i] });
+    t = end;
+  }
+  return cues;
+}
 // One chunk from a non-ElevenLabs provider -> { kind:'mp3', bytes } or { kind:'pcm', bytes, rate }
 async function synthChunk(prov, key, text, voice, speed, wantWav){
   if(prov === 'gemini'){
-    const model = localStorage.getItem('tts_gemini_model') || 'gemini-2.5-pro-preview-tts';
+    const model = localStorage.getItem('tts_gemini_model') || GEMINI_FLASH;
     const spoken = natOn() ? GEM_STYLE + text : text;
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
       method:'POST', headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify({ contents:[{ parts:[{ text: spoken }] }], generationConfig:{ responseModalities:['AUDIO'], speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName: voice } } } } })
     });
     const j = await r.json().catch(()=>({}));
-    if(!r.ok) throw new Error('Gemini ' + r.status + ' — ' + ((j.error && j.error.message) || 'Key စစ်ပါ'));
+    if(!r.ok){
+      const raw = (j.error && j.error.message) || '';
+      if(r.status === 429) throw new Error(gemini429Message(model, raw));
+      throw new Error('Gemini ' + r.status + ' — ' + (raw || 'Key စစ်ပါ'));
+    }
     const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
     const hit = parts.find(p => p.inlineData && p.inlineData.data);
     if(!hit) throw new Error('Gemini အသံ ပြန်မရဘူး — ထပ် စမ်းကြည့်ပါ');
@@ -478,13 +530,38 @@ async function providerGenerate(){
   btn.disabled = true; setStatus('⏳ Generate လုပ်နေတယ်… စောင့်ပါ');
   if(window.AndroidGen) AndroidGen.start();
   try{
-    const chunks = splitSentences(cleanScript(text));
+    // Gemini free quota counts REQUESTS (~10/day), so it gets ~4-minute
+    // chunks; the other providers keep their small anti-repeat units.
+    const chunks = splitSentences(cleanScript(text), prov === 'gemini' ? GEMINI_CHUNK_MAX : 300);
+    const wantSrt = prov === 'gemini' && (fmt === 'wavsrt' || fmt === 'mp3srt');
+    if(prov === 'gemini') setStatus(`⏳ Gemini request ${chunks.length} ခု သုံးမယ် (Free တစ်နေ့ ၁၀ ခုလောက်)${wantSrt ? ' — WAV + SRT ထွက်မယ်' : ''}…`);
     const mp3Parts = []; const pcmParts = []; let pcmRate = 24000;
+    const allCues = []; let cueOffset = 0;
     for(let ci = 0; ci < chunks.length; ci++){
-      if(chunks.length > 1) setStatus(`⏳ ${PROV_LABEL[prov]} ထုတ်နေတယ်… အပိုင်း ${ci + 1}/${chunks.length}`);
+      if(prov === 'gemini'){
+        // Keep request starts >=21s apart (~3 RPM free tier). Generation
+        // time counts toward the interval, so usually there is no wait.
+        const lastStart = Number(localStorage.getItem('tts_gemini_last_req_start') || 0);
+        const waitMs = lastStart + GEMINI_MIN_INTERVAL_MS - Date.now();
+        if(waitMs > 0){
+          setStatus(`⏳ Free limit မထိအောင် ${Math.ceil(waitMs / 1000)} စက္ကန့် စောင့်နေတယ်… (အပိုင်း ${ci + 1}/${chunks.length})`);
+          await new Promise(r => setTimeout(r, waitMs));
+        }
+        localStorage.setItem('tts_gemini_last_req_start', String(Date.now()));
+        setStatus(`⏳ Gemini request ${chunks.length} ခု သုံးမယ် — အပိုင်း ${ci + 1}/${chunks.length} ထုတ်နေတယ်…`);
+      } else if(chunks.length > 1) setStatus(`⏳ ${PROV_LABEL[prov]} ထုတ်နေတယ်… အပိုင်း ${ci + 1}/${chunks.length}`);
       const out = await synthChunk(prov, key, chunks[ci], voice, speed, wantWav);
-      if(out.kind === 'mp3') mp3Parts.push(out.bytes); else { pcmParts.push(out.bytes); pcmRate = out.rate; }
+      if(out.kind === 'mp3') mp3Parts.push(out.bytes);
+      else {
+        pcmParts.push(out.bytes); pcmRate = out.rate;
+        if(wantSrt){
+          const dur = out.bytes.length / (out.rate * 2); // 16-bit mono PCM
+          for(const c of proportionalCues(chunks[ci], cueOffset, dur)) allCues.push(c);
+          cueOffset += dur;
+        }
+      }
     }
+    const srtText = wantSrt && allCues.length ? srtFromCues(allCues) : null;
     let b64, fname, mime, bytes;
     if(mp3Parts.length){
       const total = mp3Parts.reduce((a,p)=>a + p.length, 0);
@@ -502,14 +579,16 @@ async function providerGenerate(){
     player.src = url; player.style.display = 'block';
     player.playbackRate = speed;
     player.play().catch(()=>{});
-    showResult(b64, fname, mime, null);
+    // All chunks are merged above into ONE audio file (single WAV/MP3),
+    // saved once — never separate part files.
+    showResult(b64, fname, mime, srtText);
     autoSaveResult();
-    setStatus('✅ ပြီးပြီ — Downloads ထဲ auto-save လုပ်ထားတယ်','#4ade80');
+    setStatus(srtText ? '✅ ပြီးပြီ — WAV + SRT နှစ်မျိုး လုံး Downloads ထဲ auto-save လုပ်ထားတယ်' : '✅ ပြီးပြီ — Downloads ထဲ auto-save လုပ်ထားတယ်','#4ade80');
     if(bytes.length < 1800000){
       const dataUrl = await new Promise(res => { const fr = new FileReader(); fr.onload = ()=>res(fr.result); fr.readAsDataURL(new Blob([bytes], { type: mime })); });
-      saveHistory({ text, voiceName: PROV_LABEL[prov] + ' • ' + voice, audio: dataUrl });
+      saveHistory({ text, voiceName: PROV_LABEL[prov] + ' • ' + voice, audio: dataUrl, srt: srtText || undefined });
     } else {
-      saveHistory({ text, voiceName: PROV_LABEL[prov] + ' • ' + voice });
+      saveHistory({ text, voiceName: PROV_LABEL[prov] + ' • ' + voice, srt: srtText || undefined });
     }
   }catch(e){
     setStatus('❌ ' + e.message, '#f87171');
