@@ -1,5 +1,5 @@
 // app.js — Router + API key persistence (localStorage, phone-only)
-// v1.28.0 — Gemini Flash+Charon default, request-saving chunks, WAV+SRT
+// v1.29.0 — native background generation (leaving the app no longer kills Generate)
 const pages = document.querySelectorAll('.page');
 const navBtns = document.querySelectorAll('[data-nav]');
 function go(id){
@@ -97,7 +97,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
 });
 
 // --- In-app update check via GitHub Releases (repo: flygodkd1/tts-studio-android) ---
-const APP_VERSION = '1.28.0';
+const APP_VERSION = '1.29.0';
 const UPDATE_REPO = 'flygodkd1/tts-studio-android';
 function verNewer(a, b){ // is a > b ? (x.y.z)
   const pa = a.split('.').map(Number), pb = b.split('.').map(Number);

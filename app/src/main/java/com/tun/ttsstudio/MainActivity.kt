@@ -11,7 +11,12 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.net.Uri as AndroidUri
 import android.os.Environment
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
+import org.json.JSONObject
 import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.*
@@ -141,6 +146,13 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Unfreeze the page after returning from background; generation itself
+        // now runs natively in GenService, JS only reads the job state.
+        try { webView.onResume() } catch (e: Exception) { }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 1001) {
@@ -171,7 +183,113 @@ class GenBridge(private val activity: Activity) {
     }
     @JavascriptInterface
     fun stop() {
+        // Never kill a running native job (old JS paths call stop() in finally).
+        if (GenService.jobAlive || GenService.pending) return
         try { activity.stopService(Intent(activity, GenService::class.java)) } catch (e: Exception) { }
+    }
+
+    // --- Native generation job (v1.29.0): the chunk loop runs in the
+    // foreground service, so leaving the app no longer kills the fetch.
+    // The spec (incl. API key) travels only via this bridge into service
+    // memory; persisted job state holds metadata only, never the key. ---
+    @JavascriptInterface
+    fun startJob(specJson: String): Boolean {
+        if (GenService.jobAlive || GenService.pending) return false
+        return try {
+            val spec = JSONObject(specJson)
+            val state = JSONObject()
+                .put("jobId", spec.optString("jobId"))
+                .put("status", "queued")
+                .put("provider", spec.optString("provider"))
+                .put("providerLabel", spec.optString("providerLabel"))
+                .put("voiceName", spec.optString("voiceName"))
+                .put("textSnippet", spec.optString("textSnippet"))
+                .put("speed", spec.optDouble("speed", 1.0))
+                .put("chunk", 0)
+                .put("totalChunks", spec.optJSONArray("requests")?.length() ?: 0)
+                .put("startedAt", System.currentTimeMillis())
+                .put("error", "")
+            GenService.pending = true
+            GenService.writeState(activity, state)
+            val intent = Intent(activity, GenService::class.java)
+                .putExtra(GenService.EXTRA_SPEC, specJson)
+            ContextCompat.startForegroundService(activity, intent)
+            true
+        } catch (e: Exception) {
+            GenService.pending = false
+            GenService.updateState(activity) {
+                put("status", "error")
+                put("error", "Generate စမရဘူး: " + (e.message ?: "unknown"))
+            }
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun getJobState(): String = GenService.markInterruptedIfStale(activity).toString()
+
+    @JavascriptInterface
+    fun isJobRunning(): Boolean = GenService.jobAlive || GenService.pending
+
+    // Result audio for the in-app player/history, streamed in slices so one
+    // giant base64 string never crosses the bridge at once.
+    @JavascriptInterface
+    fun getResultChunk(offset: Int, length: Int): String {
+        return try {
+            val f = java.io.File(activity.filesDir, GenService.RESULT_FILE)
+            if (!f.exists() || offset < 0 || offset >= f.length()) return ""
+            val n = minOf(length.toLong(), f.length() - offset).toInt()
+            val buf = ByteArray(n)
+            java.io.RandomAccessFile(f, "r").use { raf ->
+                raf.seek(offset.toLong())
+                raf.readFully(buf)
+            }
+            Base64.encodeToString(buf, Base64.NO_WRAP)
+        } catch (e: Exception) { "" }
+    }
+
+    @JavascriptInterface
+    fun getResultSrt(): String {
+        return try {
+            val f = java.io.File(activity.filesDir, GenService.RESULT_SRT)
+            if (f.exists()) f.readText() else ""
+        } catch (e: Exception) { "" }
+    }
+
+    @JavascriptInterface
+    fun notificationsEnabled(): Boolean =
+        NotificationManagerCompat.from(activity).areNotificationsEnabled()
+
+    @JavascriptInterface
+    fun requestNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(
+                activity, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2002)
+        }
+    }
+
+    @JavascriptInterface
+    fun batteryUnrestricted(): Boolean {
+        return try {
+            val pm = activity.getSystemService(PowerManager::class.java)
+            pm.isIgnoringBatteryOptimizations(activity.packageName)
+        } catch (e: Exception) { true }
+    }
+
+    @JavascriptInterface
+    fun openBatterySettings() {
+        try {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                AndroidUri.parse("package:" + activity.packageName))
+            activity.startActivity(intent)
+        } catch (e: Exception) {
+            try {
+                activity.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (e2: Exception) { }
+        }
     }
 }
 

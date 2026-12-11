@@ -281,6 +281,21 @@ async function generate(){
   const fmt = (document.getElementById('fmtSel') || {}).value || 'mp3';
   if(fmt === 'wavsrt'){ await generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player, format:'wav' }); return; }
   if(fmt === 'mp3srt'){ await generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player, format:'mp3' }); return; }
+  if(nativeJobAvailable()){
+    const chunks = splitSentences(cleanScript(text));
+    runNativeJob({
+      jobId: 'job-' + Date.now(), provider: 'eleven', providerLabel: 'ElevenLabs',
+      model: ttsModel(), voiceName, textSnippet: text.slice(0, 120),
+      speed, output: 'mp3', wantSrt: false, fileBase: 'tts-' + Date.now(), minIntervalMs: 0,
+      requests: chunks.map(c => ({
+        url: `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`,
+        headers: { 'xi-api-key': key, 'Content-Type':'application/json', 'Accept':'audio/mpeg' },
+        body: JSON.stringify(Object.assign({ text: c }, modelBody(ttsModel()))),
+        extract: 'elevenMp3'
+      }))
+    }, makeJobCtx(text, voiceName, speed));
+    return;
+  }
   btn.disabled = true; setStatus('⏳ Generate လုပ်နေတယ်… စောင့်ပါ');
   if(window.AndroidGen) AndroidGen.start();
   try{
@@ -314,7 +329,7 @@ async function generate(){
       saveHistory({ text, voiceName });
     }
   }catch(e){
-    setStatus('❌ ' + e.message, '#f87171');
+    setStatus('❌ ' + friendlyFetchError(e, 'eleven'), '#f87171');
   }finally{ btn.disabled = false; if(window.AndroidGen) AndroidGen.stop(); }
 }
 // --- Multi-provider TTS ---------------------------------------------------
@@ -460,15 +475,57 @@ function proportionalCues(text, offset, duration){
   }
   return cues;
 }
-// One chunk from a non-ElevenLabs provider -> { kind:'mp3', bytes } or { kind:'pcm', bytes, rate }
-async function synthChunk(prov, key, text, voice, speed, wantWav){
+// Build one provider request. The SAME spec shape is executed natively by
+// GenEngine (background-safe) or, in a plain browser, by synthChunk below.
+function geminiSentences(chunk){
+  return splitSentences(cleanScript(chunk), 80)
+    .map(x => ({ text: x, weight: Math.max(1, x.replace(/\s/g, '').length) }));
+}
+function buildChunkRequest(prov, key, text, voice, speed, wantWav){
   if(prov === 'gemini'){
     const model = localStorage.getItem('tts_gemini_model') || GEMINI_FLASH;
     const spoken = natOn() ? GEM_STYLE + text : text;
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
-      method:'POST', headers:{ 'Content-Type':'application/json' },
-      body: JSON.stringify({ contents:[{ parts:[{ text: spoken }] }], generationConfig:{ responseModalities:['AUDIO'], speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName: voice } } } } })
-    });
+    return {
+      url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+      headers: { 'Content-Type':'application/json' },
+      body: JSON.stringify({ contents:[{ parts:[{ text: spoken }] }], generationConfig:{ responseModalities:['AUDIO'], speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName: voice } } } } }),
+      extract: 'gemini', sentences: geminiSentences(text)
+    };
+  }
+  if(prov === 'google'){
+    const useSsml = natOn() && gTier(voice) <= 3;
+    return {
+      url: `https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(key)}`,
+      headers: { 'Content-Type':'application/json' },
+      body: JSON.stringify({ input: useSsml ? { ssml: googleSsml(text) } : { text }, voice:{ languageCode:'my-MM', name: voice }, audioConfig:{ audioEncoding: wantWav ? 'LINEAR16' : 'MP3', speakingRate: Math.min(4, Math.max(0.25, speed)) } }),
+      extract: wantWav ? 'googleWav' : 'googleMp3'
+    };
+  }
+  if(prov === 'azure'){
+    const region = window.Keys.azureRegion();
+    const pct = Math.round((speed - 1) * 100);
+    const ssml = `<speak version='1.0' xml:lang='my-MM'><voice name='${voice}'><prosody rate='${pct >= 0 ? '+' : ''}${pct}%'>${escXml(text)}</prosody></voice></speak>`;
+    return {
+      url: `https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`,
+      headers: { 'Ocp-Apim-Subscription-Key': key, 'Content-Type':'application/ssml+xml', 'X-Microsoft-OutputFormat': wantWav ? 'raw-24khz-16bit-mono-pcm' : 'audio-24khz-48kbitrate-mono-mp3', 'User-Agent':'TTSStudio' },
+      body: ssml, extract: wantWav ? 'rawPcm' : 'rawMp3', rate: 24000
+    };
+  }
+  // openai
+  return {
+    url: 'https://api.openai.com/v1/audio/speech',
+    headers: { 'Authorization':'Bearer ' + key, 'Content-Type':'application/json' },
+    body: JSON.stringify({ model:'gpt-4o-mini-tts', voice, input: text, response_format: wantWav ? 'pcm' : 'mp3', speed: Math.min(4, Math.max(0.25, speed)) }),
+    extract: wantWav ? 'rawPcm' : 'rawMp3', rate: 24000
+  };
+}
+// Browser fallback only (no native bridge): one chunk via JS fetch.
+// -> { kind:'mp3', bytes } or { kind:'pcm', bytes, rate }
+async function synthChunk(prov, key, text, voice, speed, wantWav){
+  const req = buildChunkRequest(prov, key, text, voice, speed, wantWav);
+  const r = await fetch(req.url, { method:'POST', headers: req.headers, body: req.body });
+  if(prov === 'gemini'){
+    const model = localStorage.getItem('tts_gemini_model') || GEMINI_FLASH;
     const j = await r.json().catch(()=>({}));
     if(!r.ok){
       const raw = (j.error && j.error.message) || '';
@@ -476,43 +533,164 @@ async function synthChunk(prov, key, text, voice, speed, wantWav){
       throw new Error('Gemini ' + r.status + ' — ' + (raw || 'Key စစ်ပါ'));
     }
     const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
-    const hit = parts.find(p => p.inlineData && p.inlineData.data);
+    const hit = parts.find(x => x.inlineData && x.inlineData.data);
     if(!hit) throw new Error('Gemini အသံ ပြန်မရဘူး — ထပ် စမ်းကြည့်ပါ');
     return { kind:'pcm', bytes: b64ToBytes(hit.inlineData.data), rate: 24000 };
   }
   if(prov === 'google'){
-    const useSsml = natOn() && gTier(voice) <= 3;
-    const r = await fetch(`https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(key)}`, {
-      method:'POST', headers:{ 'Content-Type':'application/json' },
-      body: JSON.stringify({ input: useSsml ? { ssml: googleSsml(text) } : { text }, voice:{ languageCode:'my-MM', name: voice }, audioConfig:{ audioEncoding: wantWav ? 'LINEAR16' : 'MP3', speakingRate: Math.min(4, Math.max(0.25, speed)) } })
-    });
     const j = await r.json().catch(()=>({}));
     if(!r.ok || !j.audioContent) throw new Error('Google ' + r.status + ' — ' + ((j.error && j.error.message) || 'Key / API enable စစ်ပါ'));
     if(wantWav){ const dec = await decodeMp3ToPcm(j.audioContent); return { kind:'pcm', bytes: dec.pcm, rate: dec.rate }; }
     return { kind:'mp3', bytes: b64ToBytes(j.audioContent) };
   }
-  if(prov === 'azure'){
-    const region = window.Keys.azureRegion();
-    const pct = Math.round((speed - 1) * 100);
-    const ssml = `<speak version='1.0' xml:lang='my-MM'><voice name='${voice}'><prosody rate='${pct >= 0 ? '+' : ''}${pct}%'>${escXml(text)}</prosody></voice></speak>`;
-    const r = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
-      method:'POST',
-      headers:{ 'Ocp-Apim-Subscription-Key': key, 'Content-Type':'application/ssml+xml', 'X-Microsoft-OutputFormat': wantWav ? 'raw-24khz-16bit-mono-pcm' : 'audio-24khz-48kbitrate-mono-mp3', 'User-Agent':'TTSStudio' },
-      body: ssml
-    });
-    if(!r.ok) throw new Error('Azure ' + r.status + ' — Key / Region စစ်ပါ');
-    const bytes = new Uint8Array(await r.arrayBuffer());
-    return wantWav ? { kind:'pcm', bytes, rate: 24000 } : { kind:'mp3', bytes };
+  if(!r.ok){
+    let m = PROV_LABEL[prov] + ' ' + r.status;
+    try{ const j = await r.json(); m += ' — ' + ((j.error && j.error.message) || 'Key စစ်ပါ'); }catch(e){}
+    throw new Error(m);
   }
-  // openai
-  const r = await fetch('https://api.openai.com/v1/audio/speech', {
-    method:'POST', headers:{ 'Authorization':'Bearer ' + key, 'Content-Type':'application/json' },
-    body: JSON.stringify({ model:'gpt-4o-mini-tts', voice, input: text, response_format: wantWav ? 'pcm' : 'mp3', speed: Math.min(4, Math.max(0.25, speed)) })
-  });
-  if(!r.ok){ let m = 'OpenAI ' + r.status; try{ const j = await r.json(); m += ' — ' + ((j.error && j.error.message) || ''); }catch(e){} throw new Error(m); }
   const bytes = new Uint8Array(await r.arrayBuffer());
   return wantWav ? { kind:'pcm', bytes, rate: 24000 } : { kind:'mp3', bytes };
 }
+// A bare "Failed to fetch" is ambiguous: the request may have reached the
+// provider and consumed quota/credits. Never auto-retry; say so in Burmese.
+function friendlyFetchError(e, prov){
+  const m = (e && e.message) || String(e);
+  if(/failed to fetch|networkerror|load failed/i.test(m)){
+    if(prov === 'gemini')
+      return 'Network ပြတ်သွားတယ် — request က Google ဆီ ရောက်သွားပြီး Free quota သုံးပြီးသား ဖြစ်နိုင်တယ်။ ထပ် Generate မနှိပ်ခင် AI Studio Usage မှာ request အရေအတွက် အရင် စစ်ပါ';
+    return 'Network ပြတ်သွားတယ် — request က provider ဆီ ရောက်သွားပြီး credit သုံးပြီးသား ဖြစ်နိုင်တယ်။ ထပ် Generate မနှိပ်ခင် usage အရင် စစ်ပါ';
+  }
+  return m;
+}
+// --- Native background job (v1.29.0) -------------------------------------
+// The chunk loop runs in GenService (native), so leaving the app / screen
+// off no longer kills generation. JS builds the spec, starts the job, and
+// polls the persisted job state; on reopen it recovers running/done/error.
+function nativeJobAvailable(){
+  return !!(window.AndroidGen && AndroidGen.startJob && AndroidGen.getJobState);
+}
+let _jobPoll = null;
+let _jobCtx = null;
+function makeJobCtx(text, voiceName, speed){
+  const status = document.getElementById('status');
+  return {
+    text, voiceName, speed,
+    btn: document.getElementById('genBtn'),
+    player: document.getElementById('player'),
+    setStatus: (t,c)=>{ if(status){ status.textContent = t; status.style.color = c || '#a3a3a3'; } }
+  };
+}
+// Surface notification/battery guidance before a background job starts.
+// Returns false only when the user chose to open battery settings first.
+function jobGuidanceOk(ctx){
+  try{
+    if(window.AndroidGen && AndroidGen.notificationsEnabled && !AndroidGen.notificationsEnabled()){
+      AndroidGen.requestNotifications();
+      ctx.setStatus('🔔 Notification Allow လုပ်ပေးပါ — Generate ပြီးရင် noti နဲ့ အသိပေးမယ်');
+    }
+    if(window.AndroidGen && AndroidGen.batteryUnrestricted && !AndroidGen.batteryUnrestricted()){
+      const today = new Date().toDateString();
+      if(localStorage.getItem('tts_battery_guidance_day') !== today){
+        localStorage.setItem('tts_battery_guidance_day', today);
+        const open = confirm(
+          'App အပြင် ထွက်ထားလည်း Generate ဆက်လုပ်နိုင်အောင်:\n\n' +
+          '1) Notification ကို Allow လုပ်ပါ\n' +
+          '2) Battery setting မှာ TTS Studio ကို "No restrictions" ထားပါ (MIUI)\n\n' +
+          'OK = Battery setting ဖွင့်မယ် (ပြီးရင် app ပြန်လာပြီး Generate ပြန်နှိပ်)\n' +
+          'Cancel = ဒီအတိုင်း ဆက်လုပ်မယ်');
+        if(open){
+          AndroidGen.openBatterySettings();
+          ctx.setStatus('⚙️ Battery setting မှာ "No restrictions" ရွေးပြီး app ပြန်လာလို့ Generate ပြန်နှိပ်ပါ', '#fbbf24');
+          return false;
+        }
+      }
+    }
+  }catch(e){}
+  return true;
+}
+function runNativeJob(spec, ctx){
+  _jobCtx = ctx;
+  localStorage.setItem('tts_text', ctx.text); // script preserved even if process dies
+  if(!jobGuidanceOk(ctx)){ if(ctx.btn) ctx.btn.disabled = false; return; }
+  if(ctx.btn) ctx.btn.disabled = true;
+  ctx.setStatus(spec.provider === 'gemini'
+    ? `⏳ Gemini request ${spec.requests.length} ခု သုံးမယ် (Free တစ်နေ့ ၁၀ ခုလောက်) — app အပြင် ထွက်ထားလည်း ဆက်လုပ်မယ်…`
+    : `⏳ ${spec.providerLabel} Generate လုပ်နေတယ်… app အပြင် ထွက်ထားလည်း ဆက်လုပ်မယ်`);
+  const ok = AndroidGen.startJob(JSON.stringify(spec));
+  if(!ok) ctx.setStatus('⏳ Generate တစ်ခု လုပ်နေဆဲပဲ — ပြီးမှ နောက်တစ်ခု လုပ်ပါ', '#fbbf24');
+  pollNativeJob();
+}
+function pollNativeJob(){
+  if(_jobPoll) clearInterval(_jobPoll);
+  const tick = ()=>{
+    let st = null;
+    try{ st = JSON.parse(AndroidGen.getJobState() || '{}'); }catch(e){ return; }
+    handleJobState(st);
+  };
+  tick();
+  _jobPoll = setInterval(tick, 1500);
+}
+function readResultBytes(size){
+  if(!size || size > 30 * 1024 * 1024) return null;
+  const parts = []; let total = 0;
+  for(let off = 0; off < size; off += 262144){
+    const b64 = AndroidGen.getResultChunk(off, Math.min(262144, size - off));
+    if(!b64) return null;
+    const b = b64ToBytes(b64); parts.push(b); total += b.length;
+  }
+  const out = new Uint8Array(total); let pos = 0;
+  for(const part of parts){ out.set(part, pos); pos += part.length; }
+  return out;
+}
+async function handleJobState(st){
+  if(!st || !st.status) return;
+  const ctx = _jobCtx || makeJobCtx(
+    localStorage.getItem('tts_text') || '', st.voiceName || '',
+    Number(st.speed || localStorage.getItem('tts_speed') || 1));
+  _jobCtx = ctx;
+  if(st.status === 'running' || st.status === 'queued'){
+    if(ctx.btn) ctx.btn.disabled = true;
+    ctx.setStatus(`⏳ ${st.providerLabel || ''} Generate လုပ်နေတယ်… အပိုင်း ${st.chunk || 0}/${st.totalChunks || '?'} — app အပြင် ထွက်ထားလည်း ဆက်လုပ်မယ်`);
+    if(!_jobPoll) pollNativeJob();
+    return;
+  }
+  if(_jobPoll){ clearInterval(_jobPoll); _jobPoll = null; }
+  if(ctx.btn) ctx.btn.disabled = false;
+  const ackKey = (st.jobId || '') + ':' + st.status;
+  if(localStorage.getItem('tts_job_ack') === ackKey) return;
+  localStorage.setItem('tts_job_ack', ackKey);
+  if(st.status === 'done'){
+    const bytes = readResultBytes(st.size);
+    const srtText = st.hasSrt ? (AndroidGen.getResultSrt() || null) : null;
+    if(bytes){
+      const url = URL.createObjectURL(new Blob([bytes], { type: st.mime }));
+      if(ctx.player){ ctx.player.src = url; ctx.player.style.display = 'block'; ctx.player.playbackRate = ctx.speed || 1; }
+      showResult(bytesToB64(bytes), st.fileName, st.mime, srtText);
+    }
+    ctx.setStatus('✅ ပြီးပြီ — ' + st.fileName + ' ကို Downloads ထဲ သိမ်းပြီးပြီ' +
+      (st.hasSrt ? ' (SRT ပါ ပါတယ်)' : '') + (st.note ? ' — ' + st.note : ''), '#4ade80');
+    const hist = { text: ctx.text || localStorage.getItem('tts_text') || '', voiceName: st.voiceName || ctx.voiceName, srt: srtText || undefined };
+    if(bytes && bytes.length < 1800000){
+      hist.audio = await new Promise(res => { const fr = new FileReader(); fr.onload = ()=>res(fr.result); fr.readAsDataURL(new Blob([bytes], { type: st.mime })); });
+    }
+    saveHistory(hist);
+  } else {
+    // error / interrupted — Burmese explanation from the native side,
+    // never a bare "Failed to fetch", and never an automatic retry.
+    ctx.setStatus('❌ ' + (st.error || 'Generate မအောင်မြင်ဘူး'), '#f87171');
+  }
+}
+document.addEventListener('DOMContentLoaded', ()=>{
+  if(!nativeJobAvailable()) return;
+  let st = null;
+  try{ st = JSON.parse(AndroidGen.getJobState() || '{}'); }catch(e){}
+  if(st && st.status) handleJobState(st);
+  document.addEventListener('visibilitychange', ()=>{
+    if(!document.hidden && nativeJobAvailable()){
+      try{ handleJobState(JSON.parse(AndroidGen.getJobState() || '{}')); }catch(e){}
+    }
+  });
+});
 async function providerGenerate(){
   const status = document.getElementById('status');
   const player = document.getElementById('player');
@@ -527,13 +705,25 @@ async function providerGenerate(){
   const speed = Number((document.getElementById('speed') || {}).value || 1);
   const fmt = (document.getElementById('fmtSel') || {}).value || 'mp3';
   const wantWav = fmt !== 'mp3' || prov === 'gemini';
+  // Gemini free quota counts REQUESTS (~10/day), so it gets ~4-minute
+  // chunks; the other providers keep their small anti-repeat units.
+  const chunks = splitSentences(cleanScript(text), prov === 'gemini' ? GEMINI_CHUNK_MAX : 300);
+  const wantSrt = prov === 'gemini' && (fmt === 'wavsrt' || fmt === 'mp3srt');
+  if(nativeJobAvailable()){
+    runNativeJob({
+      jobId: 'job-' + Date.now(), provider: prov, providerLabel: PROV_LABEL[prov],
+      model: prov === 'gemini' ? (localStorage.getItem('tts_gemini_model') || GEMINI_FLASH) : '',
+      voiceName: PROV_LABEL[prov] + ' • ' + voice, textSnippet: text.slice(0, 120),
+      speed, output: wantWav ? 'wav' : 'mp3', wantSrt,
+      fileBase: 'tts-' + Date.now(),
+      minIntervalMs: prov === 'gemini' ? GEMINI_MIN_INTERVAL_MS : 0,
+      requests: chunks.map(c => buildChunkRequest(prov, key, c, voice, speed, wantWav))
+    }, makeJobCtx(text, PROV_LABEL[prov] + ' • ' + voice, speed));
+    return;
+  }
   btn.disabled = true; setStatus('⏳ Generate လုပ်နေတယ်… စောင့်ပါ');
   if(window.AndroidGen) AndroidGen.start();
   try{
-    // Gemini free quota counts REQUESTS (~10/day), so it gets ~4-minute
-    // chunks; the other providers keep their small anti-repeat units.
-    const chunks = splitSentences(cleanScript(text), prov === 'gemini' ? GEMINI_CHUNK_MAX : 300);
-    const wantSrt = prov === 'gemini' && (fmt === 'wavsrt' || fmt === 'mp3srt');
     if(prov === 'gemini') setStatus(`⏳ Gemini request ${chunks.length} ခု သုံးမယ် (Free တစ်နေ့ ၁၀ ခုလောက်)${wantSrt ? ' — WAV + SRT ထွက်မယ်' : ''}…`);
     const mp3Parts = []; const pcmParts = []; let pcmRate = 24000;
     const allCues = []; let cueOffset = 0;
@@ -591,7 +781,7 @@ async function providerGenerate(){
       saveHistory({ text, voiceName: PROV_LABEL[prov] + ' • ' + voice, srt: srtText || undefined });
     }
   }catch(e){
-    setStatus('❌ ' + e.message, '#f87171');
+    setStatus('❌ ' + friendlyFetchError(e, prov), '#f87171');
   }finally{ btn.disabled = false; if(window.AndroidGen) AndroidGen.stop(); }
 }
 
@@ -704,6 +894,21 @@ function srtFromCues(cues){
 async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus, btn, player, format }){
   format = format || 'wav';
   const label = format === 'mp3' ? 'MP3 + SRT' : 'WAV + SRT';
+  if(nativeJobAvailable()){
+    const chunks = splitSentences(cleanScript(text));
+    runNativeJob({
+      jobId: 'job-' + Date.now(), provider: 'eleven', providerLabel: 'ElevenLabs',
+      model: ttsModel(), voiceName, textSnippet: text.slice(0, 120),
+      speed, output: format, wantSrt: true, fileBase: 'tts-' + Date.now(), minIntervalMs: 0,
+      requests: chunks.map(c => ({
+        url: `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/with-timestamps?output_format=mp3_44100_128`,
+        headers: { 'xi-api-key': key, 'Content-Type':'application/json', 'Accept':'application/json' },
+        body: JSON.stringify(Object.assign({ text: c }, modelBody(ttsModel()))),
+        extract: 'elevenTs'
+      }))
+    }, makeJobCtx(text, voiceName, speed));
+    return;
+  }
   btn.disabled = true;
   if(window.AndroidGen) AndroidGen.start();
   try{
@@ -757,7 +962,7 @@ async function generateWavSrt({ text, voiceId, voiceName, speed, key, setStatus,
     setStatus(`✅ ပြီးပြီ — ${label} နှစ်မျိုး လုံး Downloads ထဲ auto-save လုပ်ထားတယ်`,'#4ade80');
     saveHistory({ text, voiceName, srt });
   }catch(e){
-    setStatus('❌ ' + e.message, '#f87171');
+    setStatus('❌ ' + friendlyFetchError(e, 'eleven'), '#f87171');
   }finally{ btn.disabled = false; if(window.AndroidGen) AndroidGen.stop(); }
 }
 // --- Voice Clone training: ElevenLabs Instant Voice Cloning (POST /v1/voices/add) ---
